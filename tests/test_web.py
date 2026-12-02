@@ -241,6 +241,20 @@ class ExportWithoutLengthTest(unittest.TestCase):
         self.assertEqual(len(strokes), 101)
 
 
+    def test_replay_reads_stroke_length_without_its_unit(self):
+        # The 2 Dec 2026 export calls the column "Stroke length" (values about 120-133).
+        import tools.coach_replay as replay_tool
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "session.csv"
+            write_export(export)
+            export.write_text(export.read_text().replace("Stroke length (cm)", "Stroke length", 1))
+            strokes = list(replay_tool.strokes_from_csv(export))
+            write_export(export)
+            with_unit = list(replay_tool.strokes_from_csv(export))
+        self.assertNotIn(0, {s.stroke_length_cm for s in strokes})
+        self.assertEqual([s.stroke_length_cm for s in strokes], [s.stroke_length_cm for s in with_unit])
+
+
 class PelotonIndexRouteTest(unittest.TestCase):
     def test_served_when_present_404_when_not(self):
         import tempfile
