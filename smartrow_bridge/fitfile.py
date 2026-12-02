@@ -11,7 +11,7 @@ BSD). Contents:
   (see IN_STROKE_FIELDS);
 - laps: each interval the coach found, and the steady rowing between them, so the
   efforts show up as laps (intervals) in intervals.icu and Strava;
-- the session: indoor rowing, with totals and averages.
+- the session: indoor rowing, with totals (calories by Concept2's formula, activity.calories) and averages.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from fit_tool.profile.profile_type import (
     Activity, Event, EventType, FileType, Intensity, LapTrigger, Manufacturer, SessionTrigger, Sport, SubSport,
 )
 
-from .activity import lap_strokes, laps  # noqa: E402,F401 (laps: also used by tests)
+from .activity import calories, lap_strokes, laps, stroke_work_j  # noqa: E402,F401 (laps: also used by tests)
 from .coach import drive_end, peak_position  # noqa: E402
 
 # Per-stroke rowing data as developer fields, laid out as Open Rowing Monitor writes them,
@@ -178,6 +178,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
         m.total_distance = end_d - prev_end_d  # laps add up to the session's distance
         prev_end_d = end_d
         m.total_cycles = len(inside)
+        m.total_calories = calories(stroke_work_j(inside), lap["end"] - lap["start"])
         _set_averages(m, st)
         b.add(m)
 
@@ -201,6 +202,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     sess.total_timer_time = t_end - t0
     sess.total_distance = float(max(0, strokes[-1]["distance_m"] - offset))
     sess.total_cycles = len(strokes)
+    sess.total_calories = calories(stroke_work_j(strokes), t_end - t0)
     sess.first_lap_index = 0
     sess.num_laps = len(lap_list)
     _set_averages(sess, st)

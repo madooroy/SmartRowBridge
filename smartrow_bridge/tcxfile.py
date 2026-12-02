@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from .activity import lap_strokes, laps
+from .activity import calories, lap_strokes, laps, stroke_work_j
 from .sessions import distance_offset
 
 NS = "http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"
@@ -50,7 +50,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
         out += [f'   <Lap StartTime="{_time(t0 + lap["start"])}">',
                 f'    <TotalTimeSeconds>{lap["end"] - lap["start"]:.1f}</TotalTimeSeconds>',
                 f"    <DistanceMeters>{end_d - prev_end}</DistanceMeters>",
-                "    <Calories>0</Calories>"]
+                f"    <Calories>{calories(stroke_work_j(inside), lap['end'] - lap['start'])}</Calories>"]
         if hrs:
             out += [f"    <AverageHeartRateBpm><Value>{round(sum(hrs) / len(hrs))}</Value></AverageHeartRateBpm>",
                     f"    <MaximumHeartRateBpm><Value>{max(hrs)}</Value></MaximumHeartRateBpm>"]

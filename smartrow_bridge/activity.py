@@ -12,6 +12,24 @@ from __future__ import annotations
 
 import statistics
 
+# Calories as Concept2 counts them for a rower: kcal per hour = watts x 4 x 0.8604 + 300, so from the
+# work done: kJ x 0.956 + 300 per hour of rowing (the 300 kcal/h baseline assumes a 175 lb rower).
+KCAL_PER_KJ = 4 * 0.8604 / 3.6
+KCAL_BASE_PER_H = 300.0
+MAX_STROKE_S = 10.0  # a stroke's work counts its power over at most this long (a pause is no work)
+
+
+def stroke_work_j(strokes: list[dict]) -> float:
+    """The work in these strokes: each stroke's power over its own stroke time (60 / rate)."""
+    return sum(s["power_w"] * min(60.0 / s["spm"], MAX_STROKE_S) for s in strokes
+               if s.get("power_w") and s.get("spm"))
+
+
+def calories(work_j: float, seconds: float) -> int:
+    """Kcal for this much work over this much rowing time (Concept2's formula)."""
+    return max(0, round(work_j / 1000 * KCAL_PER_KJ + KCAL_BASE_PER_H * max(0.0, seconds) / 3600))
+
+
 MIN_GAP_S = 5.0  # a shorter gap between two efforts is no lap of its own
 RECOVERY_MIN_S = 15.0  # shorter dips stay part of the Easy rowing around them
 SMOOTH = 5  # strokes (median) to judge each stroke's power by

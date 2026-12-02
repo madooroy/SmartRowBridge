@@ -611,6 +611,35 @@ class FitFileTest(unittest.TestCase):
         lap_tags = [c.tag.split("}")[1] for c in laps[0]]
         self.assertEqual(lap_tags.index("Cadence"), lap_tags.index("Intensity") + 1)  # TCX schema order
 
+    def test_calories(self):
+        from smartrow_bridge import activity, tcxfile
+        import xml.etree.ElementTree as ET
+        # Concept2: 231 kJ in 30 min is about 371 kcal (231 x 0.956 + 150).
+        self.assertEqual(activity.calories(231_000, 1800), 371)
+        self.assertEqual(activity.calories(0, 3600), 300)
+        # 30 strokes at 150 W and 20 spm: 3 s each, 450 J each.
+        self.assertAlmostEqual(activity.stroke_work_j([{"power_w": 150, "spm": 20}] * 30), 13_500)
+        self.assertEqual(activity.stroke_work_j([{"power_w": 150, "spm": 0}]), 0)
+        r = saturday()
+        record = sessions.build_record(r.coach, 1_800_000_000.0, 1_800_001_000.0, True, 0, 1000)
+        strokes = [dict(zip(sessions.STROKE_COLUMNS, row)) for row in sessions.stroke_rows(r.coach)]
+        total = activity.calories(activity.stroke_work_j(strokes), strokes[-1]["t"])
+        self.assertGreater(total, 0)
+        # FIT: the session and each lap; the laps add up (1 kcal of rounding per lap).
+        found = {}
+        with fitdecode.FitReader(io.BytesIO(fitfile.build(record, strokes))) as fr:
+            for fm in fr:
+                if isinstance(fm, fitdecode.FitDataMessage):
+                    found.setdefault(fm.name, []).append({f.name: f.value for f in fm.fields})
+        laps = found["lap"]
+        self.assertEqual(found["session"][0]["total_calories"], total)
+        self.assertLessEqual(abs(sum(lap["total_calories"] for lap in laps) - total), len(laps))
+        # TCX: each lap's Calories, adding up the same way.
+        ns = {"t": tcxfile.NS}
+        tcx = [int(x.text) for x in ET.fromstring(tcxfile.build(record, strokes)).findall(".//t:Lap/t:Calories", ns)]
+        self.assertEqual(tcx, [lap["total_calories"] for lap in laps])
+        self.assertLessEqual(abs(sum(tcx) - total), len(tcx))
+
     def test_no_strokes(self):
         with self.assertRaises(ValueError):
             fitfile.build({"started_at": 0}, [])
