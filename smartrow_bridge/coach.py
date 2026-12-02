@@ -131,7 +131,9 @@ LENGTH_ADOPT_ROWS = 2  # rows running clearly (and consistently) shorter before 
 # about 15 % less). An effort's finish is judged against this share of the Easy finish; learned from
 # your saved rows once there are EXPECT_MIN efforts at an intensity (sessions.latest_fresh_easy).
 EXPECTED_FINISH = {"Moderate": 1.0, "Challenging": 0.90, "Max": 0.85}
-EXPECT_RANGE = (0.80, 1.05)
+# Never above 100 % of Easy: a few short efforts once learned Challenging at 1.014 (8-10 Nov 2026), and a
+# finish at 92 % of Easy then read as -10 % and kept STRONGER FINISH at the threshold (2 Dec).
+EXPECT_RANGE = (0.80, 1.00)
 EXPECT_MIN = 3
 SHAPE_MIN = 20  # Easy strokes after the warm-up needed before efforts are judged against them alone
 LOCAL_EASY = 40  # efforts are judged against this many of the Easy strokes just before them

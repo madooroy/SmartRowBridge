@@ -410,6 +410,20 @@ class IntensityTest(unittest.TestCase):
             c = IntervalCoach(ftp=185, reference=lambda: ref)
             self.assertEqual((c.expected("Challenging"), c.expected("Max")), (0.85, 0.85))
 
+    def test_usual_finish_never_above_easy(self):
+        # 8-10 Nov 2026: a few short Challenging efforts at 101-110 % of Easy learned 1.014; capped at 1.00.
+        import tempfile
+        import time as _time
+        from smartrow_bridge import sessions
+        with tempfile.TemporaryDirectory() as d:
+            now = _time.time()
+            for k, ratio in enumerate((1.009, 1.019, 1.097, 1.097, 0.953)):
+                started = now - (k + 1) * 86400
+                sessions.save(d, {"id": sessions.session_id(started), "started_at": started,
+                                  "intervals": [{"intensity": "Challenging", "easy_finish_ratio": ratio,
+                                                 "reference": "local"}]})
+            self.assertEqual(sessions.learned_finish(d, now), {"Challenging": 1.0})
+
     def test_effort_that_steps_up_is_split(self):
         r = Rower(ftp=185)
         r.row(80, 105)
