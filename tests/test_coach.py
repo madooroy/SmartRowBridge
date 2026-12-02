@@ -1155,3 +1155,57 @@ class SummaryWordingTest(unittest.TestCase):
                       coach.easy_findings(drift, None)[0])
         self.assertEqual(coach.length_findings({"change_cm": 4, "kept": False}, None),
                          ["Fresh Easy strokes were 4 cm longer than last time: the new length reference."])
+
+
+class ReadyViewTest(unittest.TestCase):
+    def test_no_leftover_stroke_before_the_row_starts(self):
+        r = Rower()
+        r.row(4, 100)  # wake-up pulls
+        st = r.state()
+        self.assertTrue(st["idle"])
+        self.assertEqual((st["stroke_curve"], st["intensity"], st["cue"]), ([], None, None))
+        r.row(10, 100)
+        st = r.state()
+        self.assertFalse(st["idle"])
+        self.assertTrue(st["stroke_curve"])
+        # Stopped more than 30 s: the plain view again (the stroke's curve and RECOVERY gone).
+        st = r.coach.state(r.t + coach.IDLE_S + 1)
+        self.assertTrue(st["idle"])
+        self.assertEqual((st["stroke_curve"], st["intensity"]), ([], None))
+
+    def test_live_rate_is_the_last_three_strokes_to_a_tenth(self):
+        r = Rower()
+        r.row(12, 100)
+        self.assertEqual(r.state()["rate_spm"], 21.0)
+        for k, rate in enumerate((20.0, 22.0, 23.0)):
+            r.t += 3
+            r.count += 1
+            r.coach.add(StrokeCurve(time=r.t, force_n=list(STEADY), stroke_rate_spm=rate, stroke_length_cm=115,
+                                    work_j=300, stroke_count=r.count))
+        self.assertEqual(r.state()["rate_spm"], 21.7)
+        self.assertIsNone(r.coach.state(r.t + coach.GAP_S + 1)["rate_spm"])  # not rowing
+
+
+class ForceScaleTest(unittest.TestCase):
+    def test_ceiling_from_the_saved_easy_stroke(self):
+        ref = saved_stroke()
+        ref["curve"] = [0, 300, 540, 400, 100]
+        c = IntervalCoach(reference=lambda: ref)
+        self.assertEqual(c.force_ceiling, 1000)  # 540 x 1.8 = 972, up to the next 50
+        ref["curve"] = [0, 300, 600, 400, 100]
+        self.assertEqual(IntervalCoach(reference=lambda: ref).force_ceiling, 1100)  # 1080 -> 1100
+        self.assertEqual(IntervalCoach().force_ceiling, 1000)  # nothing saved
+
+    def test_steps_up_by_thirds_and_back_after(self):
+        c = IntervalCoach()
+        c._fit_scale([900], settle=True)
+        self.assertEqual(c.force_top, 1000)
+        c.effort = object()  # in an effort
+        c._fit_scale([1100], settle=True)
+        self.assertEqual(c.force_top, 1333)  # a third up
+        c._fit_scale([800], settle=True)
+        self.assertEqual(c.force_top, 1333)  # held while the effort lasts
+        c.effort = None
+        c._fit_scale([800], settle=True)
+        self.assertEqual(c.force_top, 1000)
+        self.assertEqual(c.state(0)["force_scale"], {"top": 1000, "ceiling": 1000})

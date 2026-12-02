@@ -301,6 +301,30 @@ def _zone_bar(draw: ImageDraw.ImageDraw, y: int, data: dict, numbers_y: int | No
             draw.text((bx, numbers_y), str(v), font=font(10, here), fill=data["colour"] if here else DIM, anchor="mm")
 
 
+def rate_text(status: dict) -> str:
+    """The live stroke rate to a tenth: the coach's average of the last 3 strokes (the pulley's own rate
+    without the coach)."""
+    c, m = status.get("coach") or {}, status.get("metrics") or {}
+    v = c.get("rate_spm") if c.get("rate_spm") is not None else m.get("stroke_rate_spm", 0)
+    return f"{(v or 0):.1f}"
+
+
+def _is_rate(value: str) -> bool:
+    whole, _, tenth = value.partition(".")
+    return whole.isdigit() and len(tenth) == 1 and tenth.isdigit()
+
+
+def _draw_rate(draw: ImageDraw.ImageDraw, cx: float, cy: float, value: str, big, colour, bold: bool = False) -> None:
+    """A rate centred at (cx, cy): the whole strokes in `big`, the tenth at 55 % and raised."""
+    whole, tenth = value.split(".")
+    small = font(max(8, round(big.size * 0.55)), bold)
+    ww, tw = draw.textlength(whole, font=big), draw.textlength("." + tenth, font=small)
+    x = cx - (ww + tw) / 2
+    draw.text((x, cy), whole, font=big, fill=colour, anchor="lm")
+    top = cy - big.size * 0.36  # the tenth's top level with the top of the digits
+    draw.text((x + ww, top), "." + tenth, font=small, fill=colour, anchor="lt")
+
+
 def _metrics_top(draw: ImageDraw.ImageDraw, cols: list[tuple[str, str, tuple]], status: dict, watts) -> None:
     """As the SmartRow app (and the floating window): three numbers evenly spaced, each over its label;
     watts in their intensity band's colour; the power zone bar under them with each band's bottom in watts."""
@@ -310,7 +334,10 @@ def _metrics_top(draw: ImageDraw.ImageDraw, cols: list[tuple[str, str, tuple]], 
         cx = 4 + cw * (k + 0.5)
         if k == 0 and pw and value != "\u2013":
             colour = pw["colour"]
-        draw.text((cx, 37), value, font=_fit(draw, value, 30, int(cw) - 8), fill=colour, anchor="mm")
+        if k == 1 and _is_rate(value):  # the rate: its tenth smaller and raised, as SmartRow
+            _draw_rate(draw, cx, 37, value, _fit(draw, value.split(".")[0] + "00", 30, int(cw) - 8), colour)
+        else:
+            draw.text((cx, 37), value, font=_fit(draw, value, 30, int(cw) - 8), fill=colour, anchor="mm")
         off = label.endswith("!")  # a rate target you're outside of: the label in amber
         label = label.rstrip("!")
         draw.text((cx, 57), label, font=_fit(draw, label, 11, int(cw) - 6), fill=AMBER if off else DIM, anchor="mm")
@@ -554,13 +581,13 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
         recovering = coach.get("intensity") == "Recovery"
         wk = _workout(status)
         watts = wk["power_w"] if wk and wk.get("power_w") is not None else m.get("power_w", 0)
-        spm = wk.get("spm") if wk and wk.get("spm") is not None else round(m.get("stroke_rate_spm", 0))
+        spm = rate_text(status)
         rate_label = f"STR/MIN \u00b7 {workout_rate(wk)}" if wk and workout_rate(wk) else "STR/MIN"
         if wk and workout_rate(wk) and rowing and wk.get("spm_on") not in (None, "on"):
             rate_label += "!"  # outside the rate target: the label in amber
         third = (workout_left(wk), "LEFT IN STEP") if wk else (live(format_pace(int(m.get("pace_s_per_500m", 0)))), "PACE /500m")
         _metrics_top(draw, [(live(str(watts)), "WATTS", FG if rowing else FAINT),
-                            (live(str(spm)), rate_label, FG if rowing else FAINT),
+                            (live(spm), rate_label, FG if rowing else FAINT),
                             (third[0], third[1], FG if third[0] != "\u2013" else FAINT)],
                      status, watts if rowing else None)
         hr_shown = _hr_bottom(draw, status)
@@ -573,7 +600,7 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
         rhythm = coach.get("rhythm") if rowing and not recovering else None
         bottom = 164 if hr_shown else 190  # the curve (and rhythm bar) down to the slim cue banner
         _plot_curves(draw, (4, 92, WIDTH - 4, bottom - 17 if rhythm else bottom), coach["stroke_curve"], steady, colour, "both",
-                     grid=True)
+                     grid=force_scale(status))
         if rhythm:
             _rhythm_bar(draw, (4, bottom - 13, WIDTH - 4, bottom), rhythm)
         head = "RECOVERY" if recovering else "EASY"
@@ -600,7 +627,7 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
 
     tiles = [
         ("WATTS", live(str(m.get("power_w", 0))), None),
-        ("STROKES / MIN", live(str(round(m.get("stroke_rate_spm", 0)))), None),
+        ("STROKES / MIN", live(rate_text(status)), None),
         ("PACE / 500 M", live(format_pace(int(m.get("pace_s_per_500m", 0)))), None),
         ("METRES", str(m.get("distance_m", 0)), None),
     ]
@@ -621,6 +648,10 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
         draw.rounded_rectangle((x0, y0, x0 + tile_w, y0 + tile_h), radius=8, fill=TILE)
         draw.text((x0 + 10, y0 + 7), label, font=_fit(draw, label, 13, tile_w - 20), fill=DIM)
         colour = tint or (FG if value != "\u2013" else FAINT)
+        if label == "STROKES / MIN" and _is_rate(value):  # the tenth smaller and raised, as SmartRow
+            _draw_rate(draw, x0 + tile_w // 2, y0 + 53, value,
+                       _fit(draw, value.split(".")[0] + "00", 46, tile_w - 16, bold=True), colour, True)
+            continue
         draw.text((x0 + tile_w // 2, y0 + 53), value, font=_fit(draw, value, 46, tile_w - 16, bold=True),
                   fill=colour, anchor="mm")
 
@@ -725,17 +756,14 @@ def _shade(colour: tuple, amount: float = 0.35) -> tuple:
     return tuple(int(c * amount) for c in colour)
 
 
-GRID_STEP_N, GRID_MIN_N = 200, 600
-
-
-def grid_top(peak: float) -> int:
-    """The force scale for the live curves (as the SmartRow app's chart): the next 200 N above the peak
-    with a little headroom, never under 600, so the lines only move when a stroke crosses one."""
-    return max(GRID_MIN_N, math.ceil(peak * 1.08 / GRID_STEP_N) * GRID_STEP_N)
+def force_scale(status: dict) -> dict:
+    """The live curves' force scale (the coach's: fixed for the row, from the last session's Easy stroke,
+    stepping up by thirds only for a stroke above it)."""
+    return (status.get("coach") or {}).get("force_scale") or {"top": 1000, "ceiling": 1000}
 
 
 def _plot_curves(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], curve: list, steady: list,
-                 colour: tuple, gap_half: str = "back", stall: dict | None = None, grid: bool = False) -> None:
+                 colour: tuple, gap_half: str = "back", stall: dict | None = None, grid: dict | None = None) -> None:
     """The effort's force curve, filled, over the steady curve as a thin grey line.
 
     The steady curve is scaled to the same total force, so the picture compares shape
@@ -749,13 +777,14 @@ def _plot_curves(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], curv
     draw.rounded_rectangle(box, radius=8, fill=TILE)
     x0, y0, x1, y1 = x0 + 8, y0 + 8, x1 - 8, y1 - 4
     top = max([*curve, *steady, 1])
-    if grid:  # faint lines every 200 N with their values at the left
-        top = grid_top(top)
-        for v in range(GRID_STEP_N, top, GRID_STEP_N):
+    if grid:  # a force scale {top, ceiling}: faint lines at each third of the ceiling, no numbers
+        top = max(top, grid["top"])
+        third = grid["ceiling"] / 3
+        v = third
+        while v < top - 1:
             y = round(y1 - (y1 - y0) * v / top)
             draw.line((x0, y, x1, y), fill=(52, 52, 52))
-            if y - y0 > 16:  # not under the curve's heading
-                draw.text((x0 + 1, y - 1), str(v), font=font(9), fill=(100, 100, 100), anchor="lb")
+            v += third
 
     def points(values: list) -> list[tuple[float, float]]:
         values = [0, *values]  # the curve starts at the catch with no force
@@ -864,12 +893,12 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
     m = status.get("metrics") or {}
     wk = _workout(status)
     watts = wk["power_w"] if wk and wk.get("power_w") is not None else live["power_w"]
-    spm = wk.get("spm") if wk and wk.get("spm") is not None else round(m.get("stroke_rate_spm", 0))
+    spm = rate_text(status)
     rate_label = f"STR/MIN \u00b7 {workout_rate(wk)}" if wk and workout_rate(wk) else "STR/MIN"
     if wk and workout_rate(wk) and wk.get("spm_on") not in (None, "on"):
         rate_label += "!"
     clock = workout_left(wk) if wk else format_time(live["elapsed_s"])
-    _metrics_top(draw, [(str(watts), "WATTS", FG), (str(spm), rate_label, FG),
+    _metrics_top(draw, [(str(watts), "WATTS", FG), (spm, rate_label, FG),
                         (clock, "LEFT IN STEP" if wk else label, FG)], status, watts)
     hr_shown = _hr_bottom(draw, status)
     bottom = 164 if hr_shown else 190
@@ -878,7 +907,7 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
     stroke = live.get("stroke_curve") or live.get("curve") or []
     curve_colour = CUES.get(live.get("cue"), ("", FG))[1] if live.get("cue") else FG
     _plot_curves(draw, (4, 92, WIDTH - 4, bottom), stroke, live.get("steady_curve") or [], curve_colour, "both",
-                 live.get("stall"), grid=True)
+                 live.get("stall"), grid=force_scale(status))
     note = []  # with a workout its step instead of the length note: the heading has room for one
     if not wk and live.get("balance") is not None and live.get("length_delta_cm") is not None:
         note.append(f"length {live['length_delta_cm']:+d} cm".replace("-", "\u2212"))

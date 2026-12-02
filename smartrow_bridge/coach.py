@@ -85,6 +85,7 @@ its defaults are the calibrated values. These all came from one rower's sessions
 from __future__ import annotations
 
 import logging
+import math
 import statistics
 from collections import deque
 from dataclasses import dataclass, field
@@ -135,6 +136,18 @@ EXPECTED_FINISH = {"Moderate": 1.0, "Challenging": 0.90, "Max": 0.85}
 # finish at 92 % of Easy then read as -10 % and kept STRONGER FINISH at the threshold (2 Dec).
 EXPECT_RANGE = (0.80, 1.00)
 EXPECT_MIN = 3
+# The live curves' force scale (screen, page, floating window): fixed for the row at 1.8 x the peak of
+# the last session's saved Easy stroke, rounded up to 50 N (1,000 N with none saved: Marc's Easy peaks
+# about 540 N, Max about 930 N). Only a stroke above it steps the top up, by a third at a time; that
+# holds until the effort ends (the next stroke back under it outside an effort).
+FORCE_CEILING_X = 1.8
+FORCE_CEILING_ROUND_N = 50
+FORCE_CEILING_DEFAULT_N = 1000
+RATE_STROKES = 3  # the live stroke rate is the average of this many strokes
+# Before a row has really started (fewer than READY_STROKES strokes: a few wake-up pulls) or after
+# IDLE_S without a stroke, the screens show the plain "coach ready" view, not a leftover stroke.
+READY_STROKES = 10
+IDLE_S = 30.0
 SHAPE_MIN = 20  # Easy strokes after the warm-up needed before efforts are judged against them alone
 LOCAL_EASY = 40  # efforts are judged against this many of the Easy strokes just before them
 # Consistency (see the module notes): an effort is uneven when its strokes vary this much more than
@@ -769,6 +782,10 @@ class IntervalCoach:
         self.baseline: dict | None = dict(self.saved_ref) if self.saved_ref else None
         self.expect = {**EXPECTED_FINISH, **((self.saved_ref or {}).get("expect") or {})}
         self.stall_usual = (self.saved_ref or {}).get("stall_usual")  # sessions.usual_stall, for the cards
+        peak = max((self.saved_ref or {}).get("curve") or [0])
+        self.force_ceiling = (math.ceil(peak * FORCE_CEILING_X / FORCE_CEILING_ROUND_N) * FORCE_CEILING_ROUND_N
+                              if peak > 0 else FORCE_CEILING_DEFAULT_N)
+        self.force_top = self.force_ceiling
         self.fresh: list[StrokeCurve] = []
         self.fresh_done = False
         self.fresh_result: dict | None = None
@@ -865,6 +882,16 @@ class IntervalCoach:
         """A stroke's force curve, as soon as the pulley has sent it: shown on the screens until the stroke
         itself arrives (add(), a fraction of a second later). Nothing is judged or recorded from it."""
         self.preview_curve = list(curve)
+        self._fit_scale(curve)
+
+    def _fit_scale(self, curve, settle: bool = False) -> None:
+        """Step the live curves' scale up by thirds of the ceiling for a stroke above it; with settle,
+        back to the ceiling for a stroke under it outside an effort."""
+        peak, c = max(curve or [0]), self.force_ceiling
+        if peak > self.force_top:
+            self.force_top = round(c * (1 + math.ceil((peak - c) / (c / 3)) / 3))
+        elif settle and self.effort is None and peak <= c:
+            self.force_top = c
 
     def add(self, s: StrokeCurve) -> IntervalSummary | None:
         """Take one stroke. Returns the summary if this stroke ended an effort."""
@@ -882,6 +909,7 @@ class IntervalCoach:
         if self.first_time is None:
             self.first_time = s.time
         self.strokes_total += 1
+        self._fit_scale(s.force_n, settle=True)
         self.power_total += stroke_power(s)
         self.length_total += s.stroke_length_cm
         self.trace.append((s.time, s.heart_rate_bpm, stroke_power(s)))
@@ -1403,6 +1431,12 @@ class IntervalCoach:
             "hr_zones": self.hr_zones,  # for the live heart-rate zone bar (screen, page, floating window)
             # the intensity bands in watts, for the live power bar (floating window)
             "power_bands": [list(b) for b in intensity_bands(self.ftp, self.steady_power())],
+            # The live curves' scale: its top and the ceiling it steps up from (faint lines at its thirds).
+            "force_scale": {"top": self.force_top, "ceiling": self.force_ceiling},
+            # The live stroke rate: the last RATE_STROKES strokes' average, to a tenth (the screens show it
+            # as SmartRow does, the tenth smaller and raised); None when not rowing.
+            "rate_spm": round(statistics.fmean(r[3] for r in self.stroke_log[-RATE_STROKES:]), 1)
+            if self.stroke_log and self.last_time is not None and now - self.last_time <= GAP_S else None,
         }
         if out["intensity"] not in (None, "Recovery", "Easy"):
             out["intensity"] = "Easy"  # above Easy but not (yet) an effort
@@ -1434,6 +1468,13 @@ class IntervalCoach:
                 "stall": stall_marker(window, self.effort.cue),  # where to mark it (BETTER TRANSITION)
                 "steady_curve": [round(v) for v in self.effort_ref()["curve"]],
             }
+        # Not really rowing yet (a few wake-up pulls), or stopped a while: no leftover stroke, no RECOVERY
+        # label, no cue: every screen shows its plain "coach ready" view.
+        out["idle"] = (self.strokes_total < READY_STROKES or self.last_time is None
+                       or now - self.last_time > IDLE_S)
+        if out["idle"] and self.effort is None:
+            out.update({"stroke_curve": [], "intensity": None, "cue": None, "drift": None, "rhythm": None,
+                        "show_summary": False})
         return out
 
 

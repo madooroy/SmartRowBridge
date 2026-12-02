@@ -117,6 +117,7 @@
   .wk { display: flex; align-items: center; gap: var(--pad); background: var(--tile); border-radius: 12px;
         padding: 8px 14px; font-size: calc(var(--label) * 1.25); flex-wrap: wrap; position: relative; overflow: hidden; }
   .wk .big { font-size: clamp(22px, 6vmin, 56px); font-weight: 700; }
+  .dec { font-size: 0.55em; vertical-align: 0.6em; margin-left: 0.04em; }  /* a rate's tenth, smaller and raised (as SmartRow) */
   .wk .on { color: var(--green); } .wk .off { color: var(--amber); }
   .wk .dimmed { color: var(--dim); }
   .wk .bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--dim); }
@@ -539,10 +540,9 @@ function drawCurve(canvas, curve, steady, colour, gapHalf = "back", labels = tru
   g.clearRect(0, 0, w, h);
   plotCurve(g, 0, 0, w, h, curve, steady, colour, gapHalf, labels, 1, stall, grid);
 }
-// The force scale for the live curves (as the SmartRow app's chart): in newtons, to the next 200 above the
-// stroke's peak with a little headroom, never under 600, so the lines only move when a stroke crosses one.
-const GRID_STEP_N = 200, GRID_MIN_N = 600;
-const gridTop = (peak) => Math.max(GRID_MIN_N, Math.ceil(peak * 1.08 / GRID_STEP_N) * GRID_STEP_N);
+// The live curves' force scale (the coach's force_scale: fixed for the row, from the last session's Easy
+// stroke, stepping up by thirds only for a stroke above it): faint lines at each third, no numbers.
+const forceScale = (st) => (st && st.coach && st.coach.force_scale) || { top: 1000, ceiling: 1000 };
 
 // The effort's curve (filled) over the steady shape (grey line, scaled to the same total
 // force), with the force missing against steady filled in the half that matters.
@@ -552,15 +552,14 @@ function plotCurve(g, bx, by, w, h, curve, steady, colour, gapHalf = "back", lab
   if (sumC && sumS) steady = steady.map((v) => v * sumC / sumS);  // compare shape, not size
   const x0 = bx + 14 * scale, x1 = bx + w - 14 * scale;
   const y0 = by + (labels ? 26 : 8) * scale, y1 = by + h - (labels ? 22 : 6) * scale;
-  const top = grid ? gridTop(Math.max(1, ...curve, ...steady)) : Math.max(1, ...curve, ...steady);
-  if (grid) {  // faint lines every 200 N with their values at the left, as the SmartRow app's chart
+  const peak = Math.max(1, ...curve, ...steady);
+  const top = grid ? Math.max(grid.top, peak) : peak;  // grid: a force scale {top, ceiling}
+  if (grid) {  // faint lines at each third of the ceiling, no numbers
     g.save();
-    g.font = `${Math.round(Math.max(13, Math.min(18, h * 0.045)) * scale)}px system-ui, sans-serif`; g.textAlign = "left"; g.textBaseline = "bottom";
-    for (let v = GRID_STEP_N; v < top; v += GRID_STEP_N) {
+    g.strokeStyle = "rgba(255,255,255,0.10)"; g.lineWidth = 1;
+    for (let v = grid.ceiling / 3; v < top - 1; v += grid.ceiling / 3) {
       const y = Math.round(y1 - (y1 - y0) * v / top) + 0.5;
-      g.strokeStyle = "rgba(255,255,255,0.10)"; g.lineWidth = 1;
       g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
-      if (y - y0 > 18) { g.fillStyle = "rgba(255,255,255,0.35)"; g.fillText(String(v), x0 + 2, y - 2); }
     }
     g.restore();
   }
@@ -668,7 +667,7 @@ function renderInterval(live) {
   $("iWatts").textContent = String(watts);
   $("iWatts").style.color = pw ? pw.colour : "";
   const m = state.metrics || {};
-  $("iSpm").textContent = String(wk && wk.spm != null ? wk.spm : Math.round(m.stroke_rate_spm ?? 0));
+  $("iSpm").innerHTML = rateHtml(rateValue(state));
   $("iSpmLabel").textContent = wk && wkRate(wk) ? `STR / MIN · aim ${wkRate(wk)}` : "STR / MIN";
   $("iSpmLabel").style.color = wk && wk.spm_on && wk.spm_on !== "on" ? C.amber : "";
   $("iClock").textContent = wk ? wkLeft(wk) : fmtTime(live.elapsed_s);
@@ -683,7 +682,7 @@ function renderInterval(live) {
   cue.className = cueColour ? "cue" : "cue none";
   cue.style.background = cueColour || "";
   // As in the SmartRow app: each stroke over your steady shape, the force missing against it in light grey.
-  drawCurve($("iCurve"), live.stroke_curve || live.curve, live.steady_curve, cueColour || C.fg, "both", true, live.stall, true);
+  drawCurve($("iCurve"), live.stroke_curve || live.curve, live.steady_curve, cueColour || C.fg, "both", true, live.stall, forceScale(state));
 }
 
 function renderSummary(last) {
@@ -713,6 +712,16 @@ function renderSummary(last) {
   drawCurve($("sCurve"), last.curve, last.steady_curve, colour, "both");
 }
 
+// The live stroke rate: the coach's average of the last 3 strokes, to a tenth (the pulley's own rate
+// without the coach). Shown as SmartRow does: the tenth smaller and raised.
+function rateValue(st) {
+  const c = st && st.coach, m = (st && st.metrics) || {};
+  const v = c && c.rate_spm != null ? c.rate_spm : m.stroke_rate_spm;
+  return v ? Math.round(v * 10) / 10 : 0;
+}
+const rateParts = (v) => { const [w, d] = v.toFixed(1).split("."); return [w, d]; };
+const rateHtml = (v) => { const [w, d] = rateParts(v); return `${w}<span class="dec">.${d}</span>`; };
+
 function renderRowing(st) {
   show("rowing");
   const m = st.metrics || {}, rowing = !!st.rowing, live = (v) => rowing ? v : "–";
@@ -724,7 +733,8 @@ function renderRowing(st) {
   const pw = rowing ? powerNow(st, watts) : null;
   set("rWatts", live(String(watts)));
   $("rWatts").style.color = pw ? pw.colour : "";
-  set("rSpm", live(String(wkr && wkr.spm != null ? wkr.spm : Math.round(m.stroke_rate_spm ?? 0))));
+  if (rowing) { $("rSpm").innerHTML = rateHtml(rateValue(st)); $("rSpm").classList.remove("idle"); }
+  else set("rSpm", "–");
   $("rSpmLabel").textContent = wkr && wkRate(wkr) ? `STROKES / MIN · aim ${wkRate(wkr)}` : "STROKES / MIN";
   $("rSpmLabel").style.color = rowing && wkr && wkr.spm_on && wkr.spm_on !== "on" ? C.amber : "";
   $("rSpm").style.color = "";
@@ -745,7 +755,7 @@ function renderRowing(st) {
   $("rRhythm").hidden = !rhythm;
   if (rhythm) drawRhythm($("rRhythm"), rhythm);
   if (curve && recovery) {
-    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, C.blue, "both", true, null, true);
+    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, C.blue, "both", true, null, forceScale(st));
     curveHead("rNote", m, "RECOVERY");
     $("rCue").textContent = "RECOVERY";
     $("rCue").className = "cue none";
@@ -758,7 +768,7 @@ function renderRowing(st) {
     const drift = coach.cue === "good" && coach.drift;
     const [text, cueColour] = drift ? [coach.drift, null]
       : CUES[coach.cue] || [coach.waiting || (coach.warming_up ? "warming up" : "learning your Easy stroke"), null];
-    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", true, null, true);
+    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", true, null, forceScale(st));
     curveHead("rNote", m, "EASY" + (coach.length_delta_cm !== null && coach.length_delta_cm !== undefined
       ? ` · length ${signed(coach.length_delta_cm, " cm")}` : ""));
     $("rCue").textContent = text;
@@ -2712,15 +2722,22 @@ function drawPipView() {
     if (pw && cols[0][2] !== C.faint) cols[0][2] = pw.colour;
     cols.forEach(([value, label, colour], k) => {
       const cx = 8 + cw * (k + 0.5);
-      text(value, cx, 28, fit(value, narrow ? 36 : 40, cw - 10, false), colour, "center", false);
+      if (k === 1 && /^\d+\.\d$/.test(value)) {  // the rate: its tenth smaller and raised, as SmartRow
+        const [whole, tenth] = value.split("."), size = fit(whole + "00", narrow ? 36 : 40, cw - 10, false);
+        g.font = `${size}px system-ui, sans-serif`;
+        const ww = g.measureText(whole).width;
+        g.font = `${Math.round(size * 0.55)}px system-ui, sans-serif`;
+        const tw = g.measureText("." + tenth).width;
+        text(whole, cx - (ww + tw) / 2, 28, size, colour, "left", false);
+        text("." + tenth, cx - (ww + tw) / 2 + ww, 28 - size * 0.22, Math.round(size * 0.55), colour, "left", false);
+      } else text(value, cx, 28, fit(value, narrow ? 36 : 40, cw - 10, false), colour, "center", false);
       text(label, cx, 54, fit(label, 13, cw - 8, false), k === 1 && rateOff() ? C.amber : C.dim, "center", false);
     });
     // (a workout step's power target is in the bottom line: STEP 3/11 · TARGET 180 W · next ...)
     if (pw) drawZoneBar(g, 16, 66, W - 32, BAR_H, pw, 89, narrow ? 13 : 14);
   };
   const rate = () => {
-    const spm = wk && wk.spm != null ? wk.spm : Math.round(m.stroke_rate_spm ?? 0);
-    return [rowing ? String(spm) : "–", rateAim ? `STR/MIN · aim ${rateAim}` : "STR/MIN", !rowing ? C.faint : C.fg];
+    return [rowing ? rateValue(st).toFixed(1) : "–", rateAim ? `STR/MIN · aim ${rateAim}` : "STR/MIN", !rowing ? C.faint : C.fg];
   };
   const rateOff = () => !!(rowing && rateAim && wk.spm_on && wk.spm_on !== "on");
   // The bottom, as Peloton's heart-rate box: zone, heart rate and % of max over the zone bar.
@@ -2758,7 +2775,7 @@ function drawPipView() {
     const [, curveColour] = CUES[live.cue] || ["", C.fg];
     const top = TOP_H + 4, cueY = H - (hr ? HR_H : 8) - CUE_H - 4;
     box(top, cueY - top - 6, C.tile);
-    plotCurve(g, 10, top, W - 20, cueY - top - 6, live.stroke_curve || live.curve, live.steady_curve, curveColour, "both", false, 1, live.stall, true);
+    plotCurve(g, 10, top, W - 20, cueY - top - 6, live.stroke_curve || live.curve, live.steady_curve, curveColour, "both", false, 1, live.stall, forceScale(st));
     const hasLen = live.balance !== null && live.balance !== undefined && live.length_delta_cm !== null && live.length_delta_cm !== undefined;
     // With a workout the step takes the right of the heading, so no length note (no room for both).
     curveHead(hasLen && !wk ? `length ${signed(live.length_delta_cm, " cm")}` : "", C.dim, top, false);
@@ -2807,7 +2824,7 @@ function drawPipView() {
     const rhythm = rowing && !recovering ? coach.rhythm : null, RH = 24;  // the drive:recovery bar, as on the screen
     const curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0);
     box(top, curveH, C.tile);
-    plotCurve(g, 10, top, W - 20, curveH, coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", false, 1, null, true);
+    plotCurve(g, 10, top, W - 20, curveH, coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", false, 1, null, forceScale(st));
     if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
     curveHead(recovering ? "RECOVERY" : "EASY", C.dim, top, true);
     box(cueY, CUE_H, cueColour || C.tile, 10);
@@ -2817,7 +2834,7 @@ function drawPipView() {
     const pwr = rowing ? powerNow(st, wk && wk.power_w != null ? wk.power_w : m.power_w) : null;
     text(rowing ? wkWatts(`${m.power_w} W`) : "–", W / 2, H * 0.28, 92, !rowing ? C.faint : pwr ? pwr.colour : C.fg, "center");
     if (wk) text(`${wkLeft(wk)} left in step`, W / 2, H * 0.52, 34, C.fg, "center");
-    else text(rowing ? `${fmtPace(m.pace_s_per_500m)} /500m · ${Math.round(m.stroke_rate_spm)} spm` : "paused",
+    else text(rowing ? `${fmtPace(m.pace_s_per_500m)} /500m · ${rateValue(st).toFixed(1)} spm` : "paused",
               W / 2, H * 0.52, 30, rowing ? C.fg : C.dim, "center", false);
     if (coach && coach.intensity === "Recovery") text("RECOVERY", W / 2, H * 0.70, 30, C.blue, "center");
     else text(coach ? (coach.mode === "warmup" ? "coach: learning your Easy rowing" : `coach ready · Easy ${coach.steady_power_w} W`)
