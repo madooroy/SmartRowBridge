@@ -776,8 +776,12 @@ stroke`, and the screen shows `READY: Adrestia`. The workout starts with your fi
   of the intensity band they're in. Under them a power zone bar as on Peloton's screens: one equal segment
   per band (Recovery to Max), filled up to where you are, with each band's bottom in watts at its border.
   At the bottom, the heart-rate box over the same bar for your heart-rate zones (on the Screen, just above
-  the button tabs). The live force curves carry a scale: faint lines every 200 N, up to the next 200 above
-  the stroke's peak (at least 600). A rate target shows in the rate's label, amber when you're outside it.
+  the button tabs). The live force curves keep one scale for the whole row: 1.8 times the peak of the last
+  session's Easy stroke, rounded up to 50 N (1,000 N with none saved), with faint lines at each third and no
+  numbers; only a stroke above it steps the top up (a third at a time) until that effort ends. The stroke
+  rate is the last 3 strokes' average, to a tenth, the tenth smaller and raised as in the SmartRow app.
+  Before the row has really started (under 10 strokes) or after 30 s without a stroke, the screens show the
+  plain "coach ready" view, not a leftover stroke. A rate target shows in the rate's label, amber when you're outside it.
   Watts are always on the left, time on the right. The floating window's **Shape** button cycles wide,
   tall and half (almost square, to fill half of a landscape tablet beside the SmartRow app).
 - **After the row:** each step's average power against its target (its first 8 s left out) and the share of
