@@ -709,7 +709,10 @@ as a separate heart-rate monitor, **PiRower HR**, sending the strap's reading on
 heart-rate format. Pair Peloton's heart rate with *PiRower HR* instead of the strap: the strap then only
 talks to the Pi, which reconnects to it by itself, and Peloton doesn't compete for the strap's few
 connections (switching classes could leave Peloton unable to get the strap back, and its searching cost
-the rower connection mid-class). Nothing is sent while the strap is off or out of range. It needs
+the rower connection mid-class). The SmartRow app can pair with *PiRower HR* too, at the same time:
+PiRower HR keeps advertising after an app connects, so a second app still finds it (up to four
+connections on the dongle at once: the pulley copy, PiRower and two to PiRower HR). Nothing is sent while
+the strap is off or out of range. It needs
 `SRB_HEART_RATE` set (the bridge reading the strap) and leaves the rowing data as it is.
 
 ## Optional: seat sensor (TF-Luna lidar)
