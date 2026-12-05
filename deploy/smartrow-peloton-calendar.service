@@ -1,0 +1,14 @@
+# Planned Peloton rows on the intervals.icu calendar get the class's skyline (tools/peloton_calendar.py).
+# Runs as root: the intervals.icu key (/etc/smartrow-bridge/intervals.key) is readable by root only.
+# It only reads the class list's cache. install.sh fills in the repo folder.
+[Unit]
+Description=Skylines for planned Peloton rows on intervals.icu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/tools/peloton_calendar.py --cache @REPO@/peloton-cache
+Nice=10
+Environment=PYTHONUNBUFFERED=1

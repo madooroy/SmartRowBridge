@@ -892,6 +892,15 @@ The Classes page shows when each was last updated. If Peloton stops accepting th
 too long, or signed out), the page says so and the timers stop trying until `setup` is run again.
 `systemctl list-timers 'smartrow-peloton*'` shows them; `journalctl -u 'smartrow-peloton@*'` their log.
 
+**Skylines on the intervals.icu calendar:** a third timer, daily at about 05:40, gives each planned row in
+the next 8 weeks whose description links a Peloton row class (`...classId=...`) the class's plan as steps:
+each stretch's real length, its band as a % of FTP (Easy 44–72 %, Moderate 72–88 %, Challenging 88–116 %,
+Max 116 %+, Recovery under 44 %), no step text, so the calendar draws its skyline as it does for planned bike
+workouts. The rest of the description stays; a class not in the list yet waits for the weekly update. The
+bridge never follows these steps (it follows only a FIT file in its workout folder). It runs as root (the
+intervals.icu key is root's): `sudo python3 tools/peloton_calendar.py --cache peloton-cache --dry-run`
+shows what it would do; `journalctl -u smartrow-peloton-calendar` its log.
+
 Without a saved sign-in (or with `--ask`), `fetch`, `history` and `update` ask for a token (hidden;
 never printed or saved): sign in at members.onepeloton.com, press F12, Network, reload, filter on
 `api.onepeloton`, click a `me` request, and copy the value of its `authorization` header after

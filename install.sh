@@ -73,12 +73,15 @@ systemctl enable --now smartrow-wifi-watchdog.timer
 # Peloton class list on a timer (tools/peloton_plans.py auto): after each row, your history; weekly, new
 # classes. Runs as the user who ran this, from this folder; does nothing until tools/peloton_auth.py setup.
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-    for unit in smartrow-peloton@.service smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer; do
+    for unit in smartrow-peloton@.service smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer \
+                smartrow-peloton-calendar.service smartrow-peloton-calendar.timer; do
         sed -e "s|@USER@|$SUDO_USER|g" -e "s|@REPO@|$PWD|g" "deploy/$unit" > "/etc/systemd/system/$unit"
         chmod 644 "/etc/systemd/system/$unit"
     done
     systemctl daemon-reload
     systemctl enable --now smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer
+    # Daily: planned Peloton rows on the intervals.icu calendar get the class's skyline.
+    systemctl enable --now smartrow-peloton-calendar.timer
 fi
 
 # Optional screen (tools/setup_display.sh): keep its libraries and files up to date.

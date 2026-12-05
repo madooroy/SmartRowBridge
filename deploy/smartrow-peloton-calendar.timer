@@ -1,0 +1,11 @@
+# Daily: plans are made weeks ahead, so once a day is enough (after the Deco's 03:00-05:00 update window).
+[Unit]
+Description=Skylines for planned Peloton rows, daily
+
+[Timer]
+OnCalendar=*-*-* 05:40
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
