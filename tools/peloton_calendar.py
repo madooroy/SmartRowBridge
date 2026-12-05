@@ -3,8 +3,8 @@
 
 A planned row whose description links a Peloton row class (members.onepeloton.com/...classId=...)
 gets one step per stretch of the class's plan, as intervals.icu draws planned bike workouts: each
-stretch's real length, Peloton's intensity band as a % of FTP (so the bars follow the FTP), no step
-text. The rest of the description is kept. The plans come from the class list the Pi keeps
+stretch's real length, the middle of Peloton's intensity band as a % of FTP (one solid bar per step,
+following the FTP), no step text. The rest of the description is kept. The plans come from the class list the Pi keeps
 (tools/peloton_plans.py, its cache folder); a class not in it yet is left for the next run (the
 weekly update adds new classes). The steps are for planning only: the bridge follows a planned
 workout only from a FIT file put in its workout folder, never from the calendar.
@@ -34,8 +34,9 @@ KEY_FILE = "/etc/smartrow-bridge/intervals.key"
 DAYS_AHEAD = 56
 CLASS_LINK = re.compile(r"onepeloton\.com/classes/rowing\S*?classId=([0-9a-f]{32})")
 STEP_LINE = re.compile(r"^\s*-\s")  # a workout step line in an intervals.icu description
-# Peloton's bands as % of FTP: the same edges as the coach's (coach.FTP_BOUNDS_PCT: 44/72/88/116).
-BAND_PCT = {"Recovery": (30, 44), "Easy": (44, 72), "Moderate": (72, 88), "Challenging": (88, 116), "Max": (116, 140)}
+# The middle of each of Peloton's bands, as % of FTP (edges as the coach's, coach.FTP_BOUNDS_PCT:
+# 44/72/88/116; Recovery taken from 30, Max to 140): one value per step draws a solid bar.
+BAND_PCT = {"Recovery": 37, "Easy": 58, "Moderate": 80, "Challenging": 102, "Max": 128}
 ROW_TYPES = {"Rowing", "VirtualRow"}
 
 
@@ -56,16 +57,10 @@ def steps(stretches: list[tuple[int, int, str]]) -> list[str]:
         if label not in BAND_PCT:
             continue
         if end is not None and start - end >= 5:
-            out.append(f"- {_length(start - end)} {BAND_PCT['Recovery'][0]}-{BAND_PCT['Recovery'][1]}%")
-        lo, hi = BAND_PCT[label]
-        out.append(f"- {_length(length)} {lo}-{hi}%")
+            out.append(f"- {_length(start - end)} {BAND_PCT['Recovery']}%")
+        out.append(f"- {_length(length)} {BAND_PCT[label]}%")
         end = start + length
     return out
-
-
-def has_targets(event: dict) -> bool:
-    doc = event.get("workout_doc") or {}
-    return any(s.get("power") for s in doc.get("steps") or [])
 
 
 def new_description(description: str, lines: list[str]) -> str:
@@ -96,14 +91,14 @@ def run(key: str, cache: Path, today: date, dry_run: bool = False, request=webap
         if not found or (e.get("type") and e["type"] not in ROW_TYPES):
             continue
         name = " ".join(x for x in ((e.get("start_date_local") or "")[:10], e.get("name") or "planned row") if x)
-        if has_targets(e):
-            said.append(f"{name}: has its skyline")
-            continue
         stretches = class_plan(cache, found.group(1))
         if not stretches:
             said.append(f"{name}: class not in the Pi's list yet (next run)")
             continue
         lines = steps(stretches)
+        if [x.strip() for x in (e.get("description") or "").splitlines() if STEP_LINE.match(x)] == lines:
+            said.append(f"{name}: has its skyline")
+            continue
         if not dry_run:
             request("PUT", f"{API}/athlete/0/events/{e['id']}", _auth(key),
                     json_body={"description": new_description(e.get("description") or "", lines)})

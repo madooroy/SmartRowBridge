@@ -894,8 +894,8 @@ too long, or signed out), the page says so and the timers stop trying until `set
 
 **Skylines on the intervals.icu calendar:** a third timer, daily at about 05:40, gives each planned row in
 the next 8 weeks whose description links a Peloton row class (`...classId=...`) the class's plan as steps:
-each stretch's real length, its band as a % of FTP (Easy 44–72 %, Moderate 72–88 %, Challenging 88–116 %,
-Max 116 %+, Recovery under 44 %), no step text, so the calendar draws its skyline as it does for planned bike
+each stretch's real length, the middle of its band as a % of FTP (Recovery 37 %, Easy 58 %, Moderate 80 %,
+Challenging 102 %, Max 128 %: one solid bar per step), no step text, so the calendar draws its skyline as it does for planned bike
 workouts. The rest of the description stays; a class not in the list yet waits for the weekly update. The
 bridge never follows these steps (it follows only a FIT file in its workout folder). It runs as root (the
 intervals.icu key is root's): `sudo python3 tools/peloton_calendar.py --cache peloton-cache --dry-run`
