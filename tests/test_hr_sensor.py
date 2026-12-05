@@ -37,37 +37,19 @@ def peripheral(hr_sensor=("F2:53:52:4F:57:33", "PiRower HR")):
                             on_clone_write=lambda h, d: None, hr_sensor=hr_sensor)
 
 
-class ReadvertiseTest(unittest.TestCase):
-    """A connection stops an advertising set; PiRower HR starts again at once, for a second app."""
+class OneAppTest(unittest.TestCase):
+    """PiRower HR serves one app at a time: no advertising again on a connection (the dongle's limit)."""
 
-    def connect(self, p, own):
-        conn = SimpleNamespace(self_address=own, peer_address="AA:BB:CC:DD:EE:FF", handle=0x40, on=lambda *a: None)
-        async def go():
+    def test_no_restart_on_connection(self):
+        p = peripheral()
+        p._legacy_advertising = False
+        conn = SimpleNamespace(self_address="F2:53:52:4F:57:33", peer_address="AA:BB:CC:DD:EE:FF",
+                               handle=0x40, on=lambda *a: None)
+        with self.assertLogs("smartrow_bridge.peripheral", "INFO") as logs:
             p._on_connection(conn)
-            await asyncio.sleep(0.3)
-        asyncio.run(go())
-
-    def test_heart_rate_set_restarts_on_connection(self):
-        p = peripheral()
-        p._legacy_advertising = False
-        p._hr_set = SimpleNamespace(start=mock.AsyncMock())
-        self.connect(p, "F2:53:52:4F:57:33")
-        p._hr_set.start.assert_awaited_once()
-
-    def test_other_sets_wait_for_the_disconnection(self):
-        p = peripheral()
-        p._legacy_advertising = False
-        p._hr_set = SimpleNamespace(start=mock.AsyncMock())
-        self.connect(p, "F2:53:52:4F:57:32")  # Peloton to PiRower
-        self.connect(p, "F2:53:52:4F:57:31")  # the SmartRow app to the clone
-        p._hr_set.start.assert_not_awaited()
-
-    def test_a_refusal_is_logged_not_raised(self):
-        p = peripheral()
-        p._legacy_advertising = False
-        p._hr_set = SimpleNamespace(start=mock.AsyncMock(side_effect=RuntimeError("limit")))
-        with self.assertLogs("smartrow_bridge.peripheral", "WARNING"):
-            self.connect(p, "F2:53:52:4F:57:33")
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("Central connected to", logs.output[0])
+        self.assertFalse(hasattr(p, "_restart_hr_advertising"))
 
 
 class GattTest(unittest.TestCase):

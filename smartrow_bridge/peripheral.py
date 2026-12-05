@@ -14,8 +14,10 @@ rower for Peloton; with the heart-rate sensor on, a third set ("PiRower HR")
 that fitness apps list as a heart-rate monitor, so they pair heart rate with the
 Pi rather than competing for the strap's few connections. A set stops advertising
 when a central connects to it (the controller does that) and starts again when that
-central disconnects (Bumble's auto_restart). The heart-rate set is also started again
-straight away on each connection, so Peloton and the SmartRow app can both use it.
+central disconnects (Bumble's auto_restart). So PiRower HR serves one app at a time:
+the UB500 dongle holds about three connections, an enabled advertising set counting
+as one (4 Dec 2026: re-advertising it beside the pulley copy, PiRower HR and PiRower
+was refused with CONNECTION_LIMIT_EXCEEDED). A second app pairs with the strap itself.
 Controllers without extended advertising fall back to one combined advertisement.
 """
 
@@ -106,7 +108,6 @@ class BridgePeripheral:
         self._control_point: Characteristic | None = None
         self._hr_measurement: Characteristic | None = None
         self._hr_connections: set[int] = set()
-        self._hr_set = None  # the heart-rate advertising set, started again on each connection to it
         self.hr_updates_sent = 0
 
     @property
@@ -316,15 +317,13 @@ class BridgePeripheral:
         ) + ((("fitness apps' heart rate", self.hr_sensor[0], self.hr_sensor[1],
                advertising.heart_rate(self.hr_sensor[1])),) if self.hr_sensor else ())
         for audience, address, name, (adv, scan_rsp) in sets:
-            adv_set = await self.device.create_advertising_set(
+            await self.device.create_advertising_set(
                 advertising_parameters=params,
                 random_address=Address(address),
                 advertising_data=adv,
                 scan_response_data=scan_rsp,
                 auto_restart=True,
             )
-            if self.hr_sensor and address == self.hr_sensor[0]:
-                self._hr_set = adv_set
             log.info("Advertising %r at %s for the %s", name, address, audience)
         if not self.manufacturer_data:
             log.warning("Pulley ID (manufacturer data) is NOT advertised - SRB_ADVERTISE_PULLEY_ID=0 test mode")
@@ -343,8 +342,6 @@ class BridgePeripheral:
             target = f"to {self.fitness_name!r}"
         elif self.hr_sensor and own.startswith(self.hr_sensor[0].upper()):
             target = f"to {self.hr_sensor[1]!r}"
-            if self._hr_set is not None:  # more than one app may want the heart rate: keep advertising
-                asyncio.get_running_loop().create_task(self._restart_hr_advertising())
         else:
             target = f"at {own or 'unknown address'}"
         log.info("Central connected %s: %s (connection 0x%04X)", target, connection.peer_address, connection.handle)
@@ -360,15 +357,6 @@ class BridgePeripheral:
         connection.on("disconnection", on_disconnection)
         if self._legacy_advertising:
             asyncio.get_running_loop().create_task(self._update_advertising())
-
-    async def _restart_hr_advertising(self) -> None:
-        """Start the heart-rate set again after a connection to it (the controller stopped it)."""
-        await asyncio.sleep(0.2)  # let the controller settle after the connection
-        try:
-            await self._hr_set.start()
-            log.info("Advertising %r again for another app", self.hr_sensor[1])
-        except Exception as exc:  # noqa: BLE001 (e.g. the dongle's connection limit)
-            log.warning("Could not advertise %r again: %s", self.hr_sensor[1], exc)
 
     async def _update_advertising(self) -> None:
         """Fallback mode: advertise whenever fewer than two centrals are attached."""
