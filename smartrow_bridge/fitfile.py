@@ -5,10 +5,11 @@ Made from the session's summary (sessions.build_record) and its strokes
 (sessions.read_strokes), with fit-tool (https://bitbucket.org/stagescycling/python_fit_tool,
 BSD). Contents:
 
-- one record per stroke: time, distance, speed, power, stroke rate (cadence), heart rate
-  (when the bridge had a strap) and stroke length; and, as developer fields, the stroke's
-  force curve with its drive length, average and peak force and where the peak lands
-  (see IN_STROKE_FIELDS);
+- one record per stroke: time, distance, speed, power, stroke rate (cadence and cadence256),
+  stroke count, heart rate (when the bridge had a strap) and metres per stroke; and, as the
+  Rowing Data Standard's developer fields (RECORD_FIELDS), the handle's travel (drive length),
+  drive and recovery times when known (seat sensor, or a SmartRow handle's stroke time), the
+  stroke's work, its average and peak force, where the peak lands and the force curve;
 - laps: each interval the coach found, and the steady rowing between them, so the
   efforts show up as laps (intervals) in intervals.icu and Strava;
 - the session: indoor rowing, with totals (calories by Concept2's formula, activity.calories) and averages.
@@ -38,25 +39,32 @@ from fit_tool.profile.profile_type import (
 from .activity import calories, lap_strokes, laps, stroke_work_j  # noqa: E402,F401 (laps: also used by tests)
 from .coach import drive_end, peak_position  # noqa: E402
 
-# Per-stroke rowing data as developer fields, laid out as Open Rowing Monitor writes them,
-# which follows the rowing industry's draft for force curves in FIT files (Jaap van Ekris,
-# who is in that work group, on the intervals.icu forum): field number, name, base type,
-# scale, units, array size. Values are stored as value x scale, as the field descriptions say.
-# The SmartRow samples force at fixed distances along the stroke, so the abscissa is handle
-# travel (type 2, as ORM's) and the sample interval is the drive length over its samples.
+# Per-stroke rowing data as developer fields, as the Rowing Data Standard lays them out (Rowing Industry
+# Trade Association, github.com/Rowing-Industry-Trade-Association/rowing-data-standard, v1.0-RC; the work of
+# Concept2, CrewNerd, Nielsen-Kellerman, MoveLab, Rowsandall and Open Rowing Monitor): its application id,
+# protocol version and field ids, so a reader that knows the standard (intervals.icu among them) gets the
+# rowing detail. Field number, name, base type, scale, units, array size; stored as value x scale.
+# The SmartRow samples force at fixed distances along the handle's travel, so the curve's abscissa is
+# handle distance (type 2), its spacing the drive length over the samples between catch and finish.
 FORCE_POINTS = 24
-IN_STROKE_FIELDS = [
-    (0, "DriveLength", BaseType.UINT16, 100, "m", 1),
+RECORD_FIELDS = [
+    (0, "DriveLength", BaseType.UINT16, 1, "mm", 1),
+    (1, "StrokeDriveTime", BaseType.UINT16, 1, "ms", 1),
+    (3, "StrokeRecoveryTime", BaseType.UINT16, 1, "ms", 1),
     (6, "AverageDriveForce", BaseType.UINT16, 10, "N", 1),
     (7, "PeakDriveForce", BaseType.UINT16, 10, "N", 1),
-    (17, "PeakForcePositionNorm", BaseType.UINT16, 100, "%", 1),
+    (17, "PeakForcePositionNorm", BaseType.UINT16, 1, "", 1),  # 0-10000: ten-thousandths of the drive
+    (19, "StrokeWork", BaseType.UINT16, 1, "J", 1),  # the whole stroke cycle
     (90, "InstrokeAbscissaType", BaseType.UINT8, 1, "", 1),
-    (91, "InstrokeSampleInterval", BaseType.UINT16, 100, "cm", 1),
+    (91, "InstrokeSampleInterval", BaseType.UINT16, 1, "mm", 1),
     (92, "InstrokePointCount", BaseType.UINT8, 1, "", 1),
     (60, "HandleForceCurve", BaseType.UINT16, 10, "N", FORCE_POINTS),
 ]
-ABSCISSA_DISTANCE = 2
-APPLICATION_ID = uuid.UUID("116508c3-ea4e-4ec4-a0bc-dcaaafb2ce00")  # SmartRowBridge's own developer id
+SESSION_FIELDS = [(10, "RecordingStrategy", BaseType.UINT8, 1, "", 1)]  # 1: one record per stroke
+STROKE_BOUNDARY = 1
+ABSCISSA_HANDLE_DISTANCE = 2
+STANDARD_APPLICATION_ID = uuid.UUID("89e86158-6d47-5c98-9d46-7d29437f27b9")  # uuid5(DNS, "rowingdata")
+STANDARD_PROTOCOL_VERSION = 1
 
 PRODUCT = 0x5352  # "SR": SmartRowBridge, under the "development" manufacturer id
 SOFTWARE_VERSION = 1.0
@@ -108,23 +116,22 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     b.add(dev)
 
     with_curves = any(s.get("force_n") for s in strokes)
-    if with_curves:
-        dd = DeveloperDataIdMessage()
-        dd.developer_data_index = 0
-        dd.application_id = list(APPLICATION_ID.bytes)
-        dd.application_version = 1
-        b.add(dd)
-        for num, name, base_type, scale, units, size in IN_STROKE_FIELDS:
-            fd = FieldDescriptionMessage()
-            fd.developer_data_index = 0
-            fd.field_definition_number = num
-            fd.fit_base_type_id = base_type.value
-            fd.field_name = name
-            fd.scale = scale
-            fd.units = units
-            if size > 1:
-                fd.array = size
-            b.add(fd)
+    dd = DeveloperDataIdMessage()
+    dd.developer_data_index = 0
+    dd.application_id = list(STANDARD_APPLICATION_ID.bytes)
+    dd.application_version = STANDARD_PROTOCOL_VERSION
+    b.add(dd)
+    for num, name, base_type, scale, units, size in RECORD_FIELDS + SESSION_FIELDS:
+        fd = FieldDescriptionMessage()
+        fd.developer_data_index = 0
+        fd.field_definition_number = num
+        fd.fit_base_type_id = base_type.value
+        fd.field_name = name
+        fd.scale = scale
+        fd.units = units
+        if size > 1:
+            fd.array = size
+        b.add(fd)
 
     start = EventMessage()
     start.timestamp = _ms(t0)
@@ -133,7 +140,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     b.add(start)
 
     prev_t, prev_d = None, None
-    for s in strokes:
+    for n, s in enumerate(strokes):
         r = RecordMessage()
         t = t0 + s["t"]
         r.timestamp = _ms(t)
@@ -144,12 +151,15 @@ def build(record: dict, strokes: list[dict]) -> bytes:
             r.speed = max(0.0, (s["distance_m"] - prev_d) / (t - prev_t))
         r.power = round(s["power_w"])
         r.cadence = round(s["spm"])
+        r.cadence256 = s["spm"]  # the rate to a fraction (the standard: always with cadence)
+        r.total_cycles = n + 1
         if s.get("heart_rate"):
             r.heart_rate = int(s["heart_rate"])
-        if s.get("length_cm"):
-            r.cycle_length16 = s["length_cm"] / 100
-        if with_curves and s.get("force_n"):
-            r.developer_fields = _in_stroke(s)
+        if prev_d is not None and s["distance_m"] > prev_d:
+            r.cycle_length16 = s["distance_m"] - prev_d  # metres per stroke (the handle's travel: DriveLength)
+        fields = _stroke_fields(s, with_curves)
+        if fields:
+            r.developer_fields = fields
         b.add(r)
         prev_t, prev_d = t, s["distance_m"]
 
@@ -205,6 +215,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     sess.total_calories = calories(stroke_work_j(strokes), t_end - t0)
     sess.first_lap_index = 0
     sess.num_laps = len(lap_list)
+    sess.developer_fields = [_field(*SESSION_FIELDS[0], STROKE_BOUNDARY)]
     _set_averages(sess, st)
     b.add(sess)
 
@@ -221,31 +232,57 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     return b.build().to_bytes()
 
 
-def _in_stroke(stroke: dict) -> list[DeveloperField]:
-    """The stroke's force curve and its summary, as developer fields (IN_STROKE_FIELDS)."""
-    force = list(stroke["force_n"])[:FORCE_POINTS]
-    force += [0] * (FORCE_POINTS - len(force))
-    count = drive_end(force) + 1
-    drive = force[:count]
-    length_cm = stroke.get("length_cm") or 0
-    values = {
-        0: length_cm / 100,
-        6: sum(drive) / count if count else 0,
-        7: max(drive) if drive else 0,
-        17: peak_position(force),
-        90: ABSCISSA_DISTANCE,
-        91: length_cm / count if count else 0,
-        92: count,
-        60: drive + [0] * (FORCE_POINTS - count),
-    }
+def stroke_times(stroke: dict) -> tuple[float | None, float | None]:
+    """(drive s, recovery s) of a stroke: the seat sensor's, else a handle's drive time with the rest of
+    the stroke time as recovery; (None, None) when not known."""
+    if stroke.get("flag_drive_s") and stroke.get("flag_recovery_s"):
+        return stroke["flag_drive_s"], stroke["flag_recovery_s"]
+    if stroke.get("drive_s") and stroke.get("spm"):
+        cycle = 60.0 / stroke["spm"]
+        if 0 < stroke["drive_s"] < cycle:
+            return stroke["drive_s"], cycle - stroke["drive_s"]
+    return None, None
+
+
+def _field(num: int, name: str, base_type, scale: int, units: str, size: int, value) -> DeveloperField:
+    field = DeveloperField(field_id=num, name=name, base_type=base_type, scale=scale, offset=0, units=units,
+                           developer_data_index=0, size=base_type.size * size, growable=size > 1)
+    top = (2 ** (8 * base_type.size) - 2) / scale  # the type's invalid value means "no data": never written
+    for i, v in enumerate(value if isinstance(value, list) else [value]):
+        field.set_value(i, max(0.0, min(float(v), top)))
+    return field
+
+
+def _stroke_fields(stroke: dict, with_curves: bool) -> list[DeveloperField]:
+    """The stroke's rowing detail as the standard's developer fields (RECORD_FIELDS); a value not measured
+    is left out (the standard: omit, never a placeholder)."""
+    values = {}
+    length_mm = (stroke.get("length_cm") or 0) * 10
+    if length_mm:
+        values[0] = length_mm
+    drive, recovery = stroke_times(stroke)
+    if drive is not None:
+        values[1], values[3] = drive * 1000, recovery * 1000
+    if stroke.get("power_w") and stroke.get("spm"):
+        values[19] = stroke["power_w"] * min(60.0 / stroke["spm"], 10.0)
+    if with_curves and stroke.get("force_n"):
+        force = list(stroke["force_n"])[:FORCE_POINTS]
+        force += [0] * (FORCE_POINTS - len(force))
+        count = drive_end(force) + 1
+        curve = force[:count]
+        values.update({
+            6: sum(curve) / count if count else 0,
+            7: max(curve) if curve else 0,
+            17: peak_position(force) * 100,
+            60: curve + [0] * (FORCE_POINTS - count),  # InstrokePointCount says how many are the curve
+        })
+        if length_mm and count > 1:  # the curve's handle positions: catch to finish, evenly spaced
+            values.update({90: ABSCISSA_HANDLE_DISTANCE, 91: length_mm / (count - 1), 92: count})
     out = []
-    for num, name, base_type, scale, units, size in IN_STROKE_FIELDS:
-        field = DeveloperField(field_id=num, name=name, base_type=base_type, scale=scale, offset=0, units=units,
-                               developer_data_index=0, size=base_type.size * size, growable=size > 1)
-        value = values[num]
-        for i, v in enumerate(value if isinstance(value, list) else [value]):
-            field.set_value(i, v)
-        out.append(field)
+    for num, name, base_type, scale, units, size in RECORD_FIELDS:
+        if num in values:
+            value = values[num]
+            out.append(_field(num, name, base_type, scale, units, size, value))
     return out
 
 

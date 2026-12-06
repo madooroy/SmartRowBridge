@@ -634,10 +634,13 @@ itself, so the SmartRow app's own Strava link is no longer needed:
   between, marked as rest, so other tools see the work intervals too. To mark the efforts on
   an activity already there:
   `sudo /opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.intervals --mark-efforts SESSION i123456789`
-  (the session as listed on the web page's Sessions, the activity id from its intervals.icu address). Each stroke also carries its force curve (with drive length,
-  average and peak force and where the peak lands) as FIT developer fields, laid out as Open Rowing Monitor
-  writes them, following the rowing industry's draft for force curves in FIT files; intervals.icu doesn't
-  show force curves yet, but the data is there for when it, or another tool, does. intervals.icu treats activities that start within a minute
+  (the session as listed on the web page's Sessions, the activity id from its intervals.icu address). Each stroke also carries its rowing detail as FIT developer fields,
+  written to the [Rowing Data Standard](https://github.com/Rowing-Industry-Trade-Association/rowing-data-standard)
+  (Rowing Industry Trade Association, v1.0-RC: Concept2, CrewNerd, Nielsen-Kellerman, MoveLab, Rowsandall and
+  Open Rowing Monitor): the handle's travel (`DriveLength`), drive and recovery times when timed (seat sensor
+  or a SmartRow handle), the stroke's work, average and peak force, where the peak lands and the force curve,
+  under the standard's application id, so intervals.icu and other readers that know the standard get them.
+  intervals.icu shows such fields as streams to chart; it doesn't draw force curves yet, but the data is there. intervals.icu treats activities that start within a minute
   of each other, with distance and time within 1%, as the same one, and an uploaded copy takes the place of
   the one from Strava (as Garmin and Hammerhead uploads do), so a session shows once, linked to Strava.
   Activities that come from Strava can't be changed through the intervals.icu API (Strava's terms), which
@@ -675,6 +678,16 @@ sudo venv/bin/python -m smartrow_bridge.uploads --send ID            # send a sa
 sudo venv/bin/python -m smartrow_bridge.uploads --fit ID row.fit     # write its FIT file (intervals.icu's)
 sudo venv/bin/python -m smartrow_bridge.uploads --tcx ID row.tcx     # write its TCX file (Strava's)
 ```
+
+**Without the Pi** (a friend's SmartRow rows, say): `tools/smartrow_to_fit.py` turns a SmartRow CSV export
+into the same kind of FIT file (standard fields, the efforts as laps), to upload to intervals.icu by hand:
+
+```bash
+/opt/smartrow-bridge/venv/bin/python tools/smartrow_to_fit.py EXPORT.csv --ftp 200   # writes EXPORT.fit
+```
+
+Elsewhere it needs Python 3.10+ and `pip install fit-tool`, run from this folder. `--ftp` (optional) names the
+efforts by Peloton's bands.
 
 Only sessions rowed with the bridge after a service was set up are sent by themselves. Sessions added from
 CSV exports are never sent by themselves (they are usually there already); `--send` sends one on purpose.

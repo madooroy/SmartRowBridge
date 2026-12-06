@@ -538,35 +538,66 @@ class FitFileTest(unittest.TestCase):
         record = sessions.build_record(r.coach, 1_800_000_000.0, 1_800_001_000.0, True, 6000, 1000)
         strokes = [dict(zip(sessions.STROKE_COLUMNS, row)) for row in sessions.stroke_rows(r.coach)]
         data = fitfile.build(record, strokes)
-        described, records = {}, []
+        described, records, app, session = {}, [], None, None
         with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.RAISE) as fr:
             for fm in fr:
-                if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "field_description":
+                if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "developer_data_id":
+                    app = {x.name: x.value for x in fm.fields}
+                elif isinstance(fm, fitdecode.FitDataMessage) and fm.name == "session":
+                    session = {x.name: x.value for x in fm.fields}
+                elif isinstance(fm, fitdecode.FitDataMessage) and fm.name == "field_description":
                     f = {x.name: x.value for x in fm.fields}
                     described[f["field_name"]] = (f["field_definition_number"], f.get("scale"), f.get("units"))
                 elif isinstance(fm, fitdecode.FitDataMessage) and fm.name == "record":
                     records.append({x.name: x.value for x in fm.fields})
+        # The Rowing Data Standard (RITA, v1.0-RC): its application id, protocol version 1 and field ids.
+        self.assertEqual(bytes(app["application_id"]).hex(), "89e861586d475c989d467d29437f27b9")
+        self.assertEqual(app["application_version"], 1)
         self.assertEqual(described["HandleForceCurve"], (60, 10, "N"))
+        self.assertEqual(described["DriveLength"], (0, 1, "mm"))
+        self.assertEqual(described["StrokeWork"], (19, 1, "J"))
         self.assertEqual(described["InstrokeAbscissaType"][0], 90)
+        self.assertEqual(session["RecordingStrategy"], 1)  # one record per stroke
         s, rec = strokes[100], records[100]
         count = coach_mod.drive_end(s["force_n"]) + 1
         self.assertEqual(rec["InstrokePointCount"], count)
-        self.assertEqual(rec["InstrokeAbscissaType"], fitfile.ABSCISSA_DISTANCE)
+        self.assertEqual(rec["InstrokeAbscissaType"], fitfile.ABSCISSA_HANDLE_DISTANCE)
         # fitdecode gives the stored values (value x scale)
         self.assertEqual(list(rec["HandleForceCurve"][:count]), [v * 10 for v in s["force_n"][:count]])
-        self.assertEqual(rec["DriveLength"], round(s["length_cm"]))
+        self.assertEqual(rec["DriveLength"], round(s["length_cm"] * 10))
         self.assertEqual(rec["PeakDriveForce"], max(s["force_n"]) * 10)
-        self.assertAlmostEqual(rec["InstrokeSampleInterval"] / 100, s["length_cm"] / count, delta=0.01)
+        self.assertAlmostEqual(rec["InstrokeSampleInterval"], s["length_cm"] * 10 / (count - 1), delta=1)
+        self.assertEqual(rec["total_cycles"], 101)
+        self.assertAlmostEqual(rec["cadence256"], s["spm"], delta=0.01)
+        self.assertAlmostEqual(rec["StrokeWork"], s["power_w"] * 60 / s["spm"], delta=1)
+        self.assertNotIn("StrokeDriveTime", rec)  # not timed (no seat sensor here): left out, not 0
 
     def test_old_strokes_without_curves(self):
         r = saturday()
         record = sessions.build_record(r.coach, 1_800_000_000.0, 1_800_001_000.0, True, 6000, 1000)
         strokes = [{k: v for k, v in zip(sessions.STROKE_COLUMNS, row) if k != "force_n"}
                    for row in sessions.stroke_rows(r.coach)]
-        data = fitfile.build(record, strokes)  # saved before force curves were: no developer fields, still valid
+        data = fitfile.build(record, strokes)  # saved before force curves were: no curve fields, still valid
         with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.RAISE) as fr:
-            names = {fm.name for fm in fr if isinstance(fm, fitdecode.FitDataMessage)}
-        self.assertNotIn("field_description", names)
+            records = [{x.name: x.value for x in fm.fields} for fm in fr
+                       if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "record"]
+        self.assertNotIn("HandleForceCurve", records[100])
+        self.assertIn("DriveLength", records[100])
+
+    def test_seat_timed_drive_and_recovery(self):
+        r = saturday()
+        record = sessions.build_record(r.coach, 1_800_000_000.0, 1_800_001_000.0, True, 6000, 1000)
+        strokes = [dict(zip(sessions.STROKE_COLUMNS, row)) for row in sessions.stroke_rows(r.coach)]
+        strokes[100].update(flag_drive_s=0.81, flag_recovery_s=2.49)
+        strokes[101].update(drive_s=1.0, spm=20.0)  # a SmartRow handle's stroke time: recovery = 3 s - 1 s
+        for k, st in enumerate(strokes):
+            st["distance_m"] = 9.5 * k
+        with fitdecode.FitReader(io.BytesIO(fitfile.build(record, strokes))) as fr:
+            records = [{x.name: x.value for x in fm.fields} for fm in fr
+                       if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "record"]
+        self.assertEqual((records[100]["StrokeDriveTime"], records[100]["StrokeRecoveryTime"]), (810, 2490))
+        self.assertEqual((records[101]["StrokeDriveTime"], records[101]["StrokeRecoveryTime"]), (1000, 2000))
+        self.assertAlmostEqual(records[101]["cycle_length16"], 9.5, delta=0.01)  # metres per stroke, not handle travel
 
     def test_distance_starts_at_zero(self):
         # A session that started part-way through the pulley's count (a long pause, same connection).
