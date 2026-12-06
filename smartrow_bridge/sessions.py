@@ -583,6 +583,16 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
             parts.append(f"force in the back half of the drive {back[0]:.1f}% to {back[1]:.1f}%")
         out.append("Your Easy stroke: " + " and ".join(parts) + "." if parts
                    else f"Your Easy stroke held its length (about {length[1]:.0f} cm) and shape.")
+    peak = _trend(points, "easy_peak_pct")
+    if peak:  # where the Easy stroke's force peaks: earlier = the legs drive sooner
+        out.append(f"Your Easy stroke's peak force came {'earlier' if peak[1] < peak[0] else 'later'} in the drive: "
+                   f"{peak[0]:.0f}% to {peak[1]:.0f}% of the way through." if abs(peak[1] - peak[0]) >= 3
+                   else f"Your Easy stroke's peak force held at about {peak[1]:.0f}% of the way through the drive.")
+    rec = _trend(points, "hr_recovery")
+    if rec:  # heart rate's fall in the minute after an effort: faster = fitter
+        out.append(f"In the minute after efforts, heart rate fell about {rec[0]:.0f} bpm early in the period and "
+                   f"{rec[1]:.0f} bpm lately" + (": faster recovery." if rec[1] - rec[0] >= 3 else
+                                                  ": slower recovery." if rec[0] - rec[1] >= 3 else "."))
     ratio, parked, drive = (_trend(points, k) for k in ("rhythm_ratio", "rhythm_parked_s", "rhythm_drive_s"))
     if ratio and drive and parked:  # rows timed with the seat sensor
         out.append(f"Rhythm in Easy rowing (seat sensor): 1:{ratio[0]:.1f} to 1:{ratio[1]:.1f}; drive {drive[0]:.2f} to "

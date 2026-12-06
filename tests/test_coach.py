@@ -1209,3 +1209,13 @@ class ForceScaleTest(unittest.TestCase):
         c._fit_scale([800], settle=True)
         self.assertEqual(c.force_top, 1000)
         self.assertEqual(c.state(0)["force_scale"], {"top": 1000, "ceiling": 1000})
+
+
+class ProgressFormTest(unittest.TestCase):
+    def test_peak_position_and_heart_rate_recovery_sentences(self):
+        from smartrow_bridge import sessions
+        pts = [{"started_at": 1_800_000_000 + k * 86400, "distance_m": 6000, "easy_peak_pct": peak, "hr_recovery": rec}
+               for k, (peak, rec) in enumerate([(41, 10), (40, 11), (36, 18), (34, 20)])]
+        text = " ".join(sessions.progress_findings(pts, None, now=pts[-1]["started_at"]))
+        self.assertIn("peak force came earlier in the drive: 41% to 34%", text)
+        self.assertIn("heart rate fell about 10 bpm early in the period and 20 bpm lately: faster recovery.", text)

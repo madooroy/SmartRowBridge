@@ -1290,11 +1290,15 @@ function drawChart(canvas, { xs, series, bars = false, band = null, zero = null,
   if (zero !== null) {
     g.strokeStyle = C.dim; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, Y(zero)); g.lineTo(x1, Y(zero)); g.stroke();
   }
-  const labelEvery = Math.max(1, Math.ceil(n / 5));  // x labels
+  const labelEvery = Math.max(1, Math.ceil(n / 5));  // x labels, never on top of each other
   g.fillStyle = C.dim; g.textAlign = "center"; g.textBaseline = "alphabetic";
+  let lastRight = -Infinity;
   for (let i = 0; i < n; i += labelEvery) {
     const label = shortDate(xs[i]), half = g.measureText(label).width / 2 + 2;
-    g.fillText(label, Math.min(Math.max(X(i), x0 + half), w - half), h - 6);  // keep labels inside
+    const x = Math.min(Math.max(X(i), x0 + half), w - half);  // keep labels inside
+    if (x - half < lastRight + 6) continue;  // dates close together (several rows in a few days): one label
+    g.fillText(label, x, h - 6);
+    lastRight = x + half;
   }
   for (const s of series) {
     const pts = s.values.map((v, i) => v === null || v === undefined ? null : [X(i), Y(v), v]);
@@ -1354,9 +1358,17 @@ function renderProgress(d) {
     { id: "cRatio", title: "YOUR EASY STROKE · RATIO (SEAT SENSOR)", legend: "recovery ÷ drive; line: about 1:2, the usual aim at low rates",
       opts: { xs, zero: 2, series: [{ values: ss.map((p) => p.rhythm_ratio), colour: C.fg, line: true }],
               fmt: (v) => `1:${v.toFixed(1)}` } });
+  if (ss.filter((p) => p.easy_peak_pct != null).length >= 2) charts.push(
+    { id: "cEasyPeak", title: "YOUR EASY STROKE · WHERE THE PEAK FALLS",
+      legend: "how far through the drive the force peaks, Easy rowing 2-8 minutes in (%); lower = the legs drive sooner",
+      opts: { xs, series: [{ values: ss.map((p) => p.easy_peak_pct), colour: C.blue, line: true }], fmt: (v) => `${Math.round(v)}` } });
   if (hasHr) charts.push({ id: "cBeat", title: "WATTS PER HEARTBEAT (steady)",
     legend: "higher = more power for the same heart rate (aerobic fitness)",
     opts: { xs, series: [{ values: ss.map((p) => p.watts_per_beat), colour: C.green, line: true }], fmt: (v) => v.toFixed(2) } });
+  if (ss.filter((p) => p.hr_recovery != null).length >= 2) charts.push(
+    { id: "cHrRec", title: "HEART RATE AFTER EFFORTS",
+      legend: "how far heart rate falls in the minute after an effort (bpm, average of the row's efforts); higher = faster recovery",
+      opts: { xs, series: [{ values: ss.map((p) => p.hr_recovery), colour: C.red, line: true }], fmt: (v) => `${Math.round(v)}` } });
   $("pCharts").innerHTML = charts.map((c) =>
     `<div class="tile chart"><div class="label">${c.title}</div><canvas id="${c.id}"></canvas><div class="legend">${c.legend}</div></div>`).join("");
   for (const c of charts) drawChart($(c.id), c.opts);
