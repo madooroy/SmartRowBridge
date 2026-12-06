@@ -1301,7 +1301,7 @@ function drawChart(canvas, { xs, series, bars = false, band = null, zero = null,
     lastRight = x + half;
   }
   for (const s of series) {
-    const pts = s.values.map((v, i) => v === null || v === undefined ? null : [X(i), Y(v), v]);
+    const pts = s.values.map((v, i) => v === null || v === undefined ? null : [X(i), Y(v), v, !!(s.faint && s.faint[i])]);
     if (bars) {
       const bw = Math.max(4, (x1 - x0) / n * 0.6);
       g.fillStyle = s.colour;
@@ -1311,14 +1311,16 @@ function drawChart(canvas, { xs, series, bars = false, band = null, zero = null,
     if (s.line) {
       g.strokeStyle = s.colour; g.lineWidth = 2.5; g.beginPath();
       let started = false;
-      for (const p of pts) { if (!p) continue; started ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); started = true; }
+      for (const p of pts) { if (!p || p[3]) continue; started ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); started = true; }
       g.stroke();
     }
     for (const p of pts) {
       if (!p) continue;
       const colour = s.colourOf ? s.colourOf(p[2]) : s.colour;
+      g.globalAlpha = p[3] ? 0.3 : 1;  // faint: a short row or a mis-read one, outside the trend line
       g.beginPath(); g.arc(p[0], p[1], s.hollow ? 4.5 : 5, 0, Math.PI * 2);
       if (s.hollow) { g.strokeStyle = colour; g.lineWidth = 2; g.stroke(); } else { g.fillStyle = colour; g.fill(); }
+      g.globalAlpha = 1;
     }
   }
 }
@@ -1327,48 +1329,53 @@ function renderProgress(d) {
   $("pFindings").innerHTML = (d.findings || []).map((f) => `<li>${f}</li>`).join("");
   const ss = d.sessions || [], xs = ss.map((p) => p.started_at);
   const hasHr = ss.some((p) => p.watts_per_beat);
+  // Rows left out of the trend (sessions.in_trend): under 8 minutes, or a steady stretch that was mis-read.
+  const inTrend = (p, key) => !p.brief && !(p.steady_odd && (key === "steady_power_w" || key === "watts_per_beat"));
+  const of = (key, more = {}) => ({ values: ss.map((p) => p[key]), faint: ss.map((p) => !inTrend(p, key)), ...more });
+  if (ss.some((p) => p.brief || p.steady_odd))
+    $("pFindings").innerHTML += `<li style="color:${C.dim}">Faint dots in the charts: rows under 8 minutes, or a steady stretch that was ` +
+                                `mis-read. They stay in the list but are left out of the trend lines and these sentences.</li>`;
   const charts = [
     { id: "cWeek", title: "DISTANCE PER WEEK", legend: "km rowed each week",
       opts: { xs: (d.by_week || []).map((w) => new Date(`${w.week}T12:00:00`).getTime() / 1000), bars: true,
               series: [{ values: (d.by_week || []).map((w) => Math.round(w.distance_m / 100) / 10), colour: C.green }],
               fmt: (v) => `${v}` } },
     { id: "cPower", title: "POWER", legend: `<b style="color:${C.green}">line</b>: steady · <b>dots</b>: intervals (W)`,
-      opts: { xs, series: [{ values: ss.map((p) => p.steady_power_w), colour: C.green, line: true },
-                           { values: ss.map((p) => p.interval_power_w), colour: C.fg }], fmt: (v) => `${Math.round(v)}` } },
+      opts: { xs, series: [of("steady_power_w", { colour: C.green, line: true }),
+                           of("interval_power_w", { colour: C.fg })], fmt: (v) => `${Math.round(v)}` } },
     { id: "cFinish", title: "FINISH IN EFFORTS vs EASY",
       legend: "<b>filled</b>: efforts of 1:30 or more · <b>rings</b>: shorter · green band: within 5%",
       opts: { xs, band: [-5, 5], zero: 0, fmt: (v) => signed(Math.round(v), "%"),
-              series: [{ values: ss.map((p) => p.finish_long), colourOf: finishColour },
-                       { values: ss.map((p) => p.finish_short), colourOf: finishColour, hollow: true }] } },
+              series: [of("finish_long", { colourOf: finishColour }),
+                       of("finish_short", { colourOf: finishColour, hollow: true })] } },
   ];
   if (ss.some((p) => p.easy_length_cm)) charts.push(
     { id: "cEasyLen", title: "YOUR EASY STROKE · LENGTH", legend: "stroke length in Easy rowing 2-8 minutes into each row (cm)",
-      opts: { xs, series: [{ values: ss.map((p) => p.easy_length_cm), colour: C.blue, line: true }], fmt: (v) => `${Math.round(v)}` } },
-    { id: "cEasyBack", title: "YOUR EASY STROKE · FORCE IN THE BACK HALF",
-      legend: "share of each stroke's force in the back half of the drive, Easy rowing 2-8 minutes in (%)",
-      opts: { xs, series: [{ values: ss.map((p) => p.easy_back_pct), colour: C.blue, line: true }], fmt: (v) => `${v.toFixed(1)}` } });
+      opts: { xs, series: [of("easy_length_cm", { colour: C.blue, line: true })], fmt: (v) => `${Math.round(v)}` } },
+    { id: "cEasyForce", title: "YOUR EASY STROKE · WHERE THE FORCE GOES",
+      legend: `<b style="color:${C.blue}">force in the back half</b> (share of the stroke's force) · ` +
+              `<b style="color:#a0a0a0">where the peak falls</b> (how far through the drive; lower = the legs drive sooner), ` +
+              "Easy rowing 2-8 minutes in (%)",
+      opts: { xs, series: [of("easy_back_pct", { colour: C.blue, line: true }), of("easy_peak_pct", { colour: "#a0a0a0", line: true })],
+              fmt: (v) => `${Math.round(v)}` } });
   if (ss.filter((p) => p.rhythm_drive_s != null).length >= 2) charts.push(
     { id: "cParts", title: "YOUR EASY STROKE · PARTS (SEAT SENSOR)",
       legend: `<b style="color:${C.blue}">drive</b> · <b style="color:#a0a0a0">parked after the finish</b> (hands away, body over) · ` +
               `<b style="color:#606060">slide</b> (s)`,
-      opts: { xs, series: [{ values: ss.map((p) => p.rhythm_drive_s), colour: C.blue, line: true },
-                           { values: ss.map((p) => p.rhythm_parked_s), colour: "#a0a0a0", line: true },
-                           { values: ss.map((p) => p.rhythm_slide_s), colour: "#606060", line: true }],
+      opts: { xs, series: [of("rhythm_drive_s", { colour: C.blue, line: true }),
+                           of("rhythm_parked_s", { colour: "#a0a0a0", line: true }),
+                           of("rhythm_slide_s", { colour: "#606060", line: true })],
               fmt: (v) => v.toFixed(1) } },
     { id: "cRatio", title: "YOUR EASY STROKE · RATIO (SEAT SENSOR)", legend: "recovery ÷ drive; line: about 1:2, the usual aim at low rates",
-      opts: { xs, zero: 2, series: [{ values: ss.map((p) => p.rhythm_ratio), colour: C.fg, line: true }],
+      opts: { xs, zero: 2, series: [of("rhythm_ratio", { colour: C.fg, line: true })],
               fmt: (v) => `1:${v.toFixed(1)}` } });
-  if (ss.filter((p) => p.easy_peak_pct != null).length >= 2) charts.push(
-    { id: "cEasyPeak", title: "YOUR EASY STROKE · WHERE THE PEAK FALLS",
-      legend: "how far through the drive the force peaks, Easy rowing 2-8 minutes in (%); lower = the legs drive sooner",
-      opts: { xs, series: [{ values: ss.map((p) => p.easy_peak_pct), colour: C.blue, line: true }], fmt: (v) => `${Math.round(v)}` } });
   if (hasHr) charts.push({ id: "cBeat", title: "WATTS PER HEARTBEAT (steady)",
     legend: "higher = more power for the same heart rate (aerobic fitness)",
-    opts: { xs, series: [{ values: ss.map((p) => p.watts_per_beat), colour: C.green, line: true }], fmt: (v) => v.toFixed(2) } });
+    opts: { xs, series: [of("watts_per_beat", { colour: C.green, line: true })], fmt: (v) => v.toFixed(2) } });
   if (ss.filter((p) => p.hr_recovery != null).length >= 2) charts.push(
     { id: "cHrRec", title: "HEART RATE AFTER EFFORTS",
       legend: "how far heart rate falls in the minute after an effort (bpm, average of the row's efforts); higher = faster recovery",
-      opts: { xs, series: [{ values: ss.map((p) => p.hr_recovery), colour: C.red, line: true }], fmt: (v) => `${Math.round(v)}` } });
+      opts: { xs, series: [of("hr_recovery", { colour: C.red, line: true })], fmt: (v) => `${Math.round(v)}` } });
   $("pCharts").innerHTML = charts.map((c) =>
     `<div class="tile chart"><div class="label">${c.title}</div><canvas id="${c.id}"></canvas><div class="legend">${c.legend}</div></div>`).join("");
   for (const c of charts) drawChart($(c.id), c.opts);

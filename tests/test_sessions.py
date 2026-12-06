@@ -372,6 +372,30 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(point["finish_long"], -15)
         self.assertEqual(point["intervals"], 4)
 
+    def test_empty_weeks_show_as_zero(self):
+        self.add(30, 100)
+        self.add(2, 110)
+        weeks = sessions.progress(str(self.dir), weeks=12, now=self.now)["by_week"]
+        self.assertGreaterEqual(len(weeks), 4)  # every week from the first row to this one
+        self.assertEqual(sum(1 for w in weeks if w["sessions"]), 2)
+        self.assertTrue(all(w["distance_m"] == 0 for w in weeks if not w["sessions"]))
+
+    def test_brief_and_misread_rows_left_out_of_trends(self):
+        self.add(30, 95, 0.82)
+        self.add(20, 200, 1.60, rowing_s=300)  # a five-minute test: in the list, not in the trend
+        self.add(3, 110, 0.93)
+        p = sessions.progress(str(self.dir), weeks=12, now=self.now)
+        self.assertEqual(len(p["sessions"]), 3)
+        self.assertTrue(p["sessions"][1]["brief"])
+        text = " ".join(p["findings"])
+        self.assertIn("Steady power went from about 95 W to 110 W", text)
+        self.assertIn("rose from 0.82 to 0.93", text)
+        odd = sessions.session_point({"rowing_s": 1800, "steady_power_w": 150, "intervals": [
+            {"duration_s": 60, "power_w": 140, "rating": "good", "finish_pct": 0}]})
+        self.assertTrue(odd["steady_odd"])  # steady above its own efforts: mis-read
+        self.assertFalse(sessions.in_trend(odd, "steady_power_w"))
+        self.assertTrue(sessions.in_trend(odd, "finish_long"))
+
     def test_fatigue_reading(self):
         self.add(10, 110, 0.95)
         self.add(3, 110, 0.85)

@@ -490,7 +490,30 @@ def session_point(record: dict) -> dict:
         "easy_back_pct": round(fresh["back_share"] * 100, 1) if fresh.get("back_share") else None,
         "easy_peak_pct": round(peak_position(fresh["curve"])) if fresh.get("curve") else None,
         **_rhythm_point(record),
+        **_trend_flags(record, iv),
     }
+
+
+BRIEF_ROW_S = 480  # rows under 8 minutes (tests, warm-ups): kept in the list and totals, drawn faint, left out of trends
+STEADY_KEYS = ("steady_power_w", "watts_per_beat")  # both come from the row's steady stretch
+
+
+def _trend_flags(record: dict, intervals: list[dict]) -> dict:
+    """Why a row should be left out of the trend lines, if it should. `brief`: under 8 minutes.
+    `steady_odd`: its steady power came out above its own efforts, so the steady stretch was mis-read
+    (seen on the first row, 29 Oct); its steady power and watts per beat are left out."""
+    flags = {}
+    if record.get("rowing_s", 0) < BRIEF_ROW_S:
+        flags["brief"] = True
+    steady = record.get("steady_power_w")
+    if steady and intervals and steady > _mean([i["power_w"] for i in intervals]):
+        flags["steady_odd"] = True
+    return flags
+
+
+def in_trend(point: dict, key: str) -> bool:
+    """Whether this row's `key` counts in the trend lines and the findings."""
+    return not point.get("brief") and not (key in STEADY_KEYS and point.get("steady_odd"))
 
 
 def _rhythm_point(record: dict) -> dict:
@@ -506,7 +529,7 @@ def _rhythm_point(record: dict) -> dict:
 
 def _trend(points: list[dict], key: str) -> tuple[float, float] | None:
     """Average of the first and of the last third of the sessions that have `key` (oldest first)."""
-    values = [p[key] for p in points if p.get(key) is not None]
+    values = [p[key] for p in points if p.get(key) is not None and in_trend(p, key)]
     if len(values) < 2:
         return None
     third = max(1, len(values) // 3)
@@ -557,7 +580,7 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
                        f"more heart rate for the same power, which often means fatigue, heat or a hard week.")
         else:
             out.append(f"Watts per heartbeat at steady pace held at about {b:.2f}.")
-    long = [p for p in points if p.get("finish_long") is not None]
+    long = [p for p in points if p.get("finish_long") is not None and in_trend(p, "finish_long")]
     if len(long) == 1:
         p = long[0]
         out.append(f"Longer efforts (1:30 or more) so far: finish {_signed_pct(p['finish_long'])} on "
@@ -595,7 +618,8 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
                                                   ": slower recovery." if rec[0] - rec[1] >= 3 else "."))
     ratio, parked, drive = (_trend(points, k) for k in ("rhythm_ratio", "rhythm_parked_s", "rhythm_drive_s"))
     if ratio and drive and parked:  # rows timed with the seat sensor
-        out.append(f"Rhythm in Easy rowing (seat sensor): 1:{ratio[0]:.1f} to 1:{ratio[1]:.1f}; drive {drive[0]:.2f} to "
+        r0, r1 = f"1:{ratio[0]:.1f}", f"1:{ratio[1]:.1f}"
+        out.append(f"Rhythm in Easy rowing (seat sensor): " + (f"{r0} to {r1}" if r0 != r1 else f"held at {r1}") + f"; drive {drive[0]:.2f} to "
                    f"{drive[1]:.2f} s; parked after the finish {parked[0]:.2f} to {parked[1]:.2f} s.")
     return out
 
@@ -621,5 +645,13 @@ def progress(directory: str, weeks: int | None = None, now: float | None = None)
         w["sessions"] += 1
         w["distance_m"] += p["distance_m"]
         w["rowing_s"] += p["rowing_s"]
+    if by_week:  # weeks with no rows show as zero, from the first week rowed to this one
+        day = datetime.strptime(min(by_week), "%Y-%m-%d")
+        this_week = datetime.fromtimestamp(now)
+        this_week = (this_week - timedelta(days=this_week.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        while day <= this_week:
+            monday = day.strftime("%Y-%m-%d")
+            by_week.setdefault(monday, {"week": monday, "sessions": 0, "distance_m": 0, "rowing_s": 0})
+            day += timedelta(days=7)
     return {"weeks": weeks, "sessions": points, "by_week": sorted(by_week.values(), key=lambda w: w["week"]),
             "findings": progress_findings(points, weeks, now)}
