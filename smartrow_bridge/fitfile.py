@@ -274,10 +274,12 @@ def _stroke_fields(stroke: dict, with_curves: bool) -> list[DeveloperField]:
             6: sum(curve) / count if count else 0,
             7: max(curve) if curve else 0,
             17: peak_position(force) * 100,
-            60: curve + [0] * (FORCE_POINTS - count),  # InstrokePointCount says how many are the curve
         })
-        if length_mm and count > 1:  # the curve's handle positions: catch to finish, evenly spaced
-            values.update({90: ABSCISSA_HANDLE_DISTANCE, 91: length_mm / (count - 1), 92: count})
+        # The curve only with its axis (the standard: always together): the handle positions, catch to
+        # finish evenly spaced, need the stroke's length, which some SmartRow devices don't record.
+        if length_mm and count > 1:
+            values.update({90: ABSCISSA_HANDLE_DISTANCE, 91: length_mm / (count - 1), 92: count,
+                           60: curve + [0] * (FORCE_POINTS - count)})  # InstrokePointCount: how many are the curve
     out = []
     for num, name, base_type, scale, units, size in RECORD_FIELDS:
         if num in values:
