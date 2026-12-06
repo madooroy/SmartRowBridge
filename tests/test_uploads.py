@@ -597,6 +597,7 @@ class FitFileTest(unittest.TestCase):
                        if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "record"]
         self.assertEqual((records[100]["StrokeDriveTime"], records[100]["StrokeRecoveryTime"]), (810, 2490))
         self.assertEqual((records[101]["StrokeDriveTime"], records[101]["StrokeRecoveryTime"]), (1000, 2000))
+        self.assertAlmostEqual(records[101]["cycle_length16"], 9.5, delta=0.01)  # metres per stroke, not handle travel
 
     def test_no_length_no_curve(self):
         # Newer SmartRow devices record no stroke length: forces yes, but no curve without its axis.
@@ -611,7 +612,6 @@ class FitFileTest(unittest.TestCase):
         self.assertIn("PeakDriveForce", rec)
         for name in ("HandleForceCurve", "InstrokeAbscissaType", "DriveLength"):
             self.assertNotIn(name, rec)
-        self.assertAlmostEqual(records[101]["cycle_length16"], 9.5, delta=0.01)  # metres per stroke, not handle travel
 
     def test_distance_starts_at_zero(self):
         # A session that started part-way through the pulley's count (a long pause, same connection).
