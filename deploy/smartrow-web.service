@@ -16,6 +16,8 @@ TimeoutStopSec=5
 # Read-only page on an unprivileged port: no root needed.
 DynamicUser=yes
 ProtectSystem=strict
+# Its one write: the update request file (web/update.py); the updater, not the page, does the rest.
+ReadWritePaths=-/var/lib/smartrow-bridge/update
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

@@ -9,9 +9,11 @@ its app manifest, icons and service worker; /status.json, the bridge's status fi
 plus its age in seconds as the Pi sees it (so a tablet whose clock differs from the
 Pi's can still tell when the bridge has stopped); the saved session summaries,
 /sessions.json (the list), /session/<id>.json (one) and /strokes/<id>.json (its strokes,
-for the photo cards); /progress.json?weeks=N, their trends; and /peloton/classes.json, the Peloton
-row classes indexed by tools/peloton_plans.py (for the Classes page), when there is one. Standard
-library only.
+for the photo cards); /progress.json?weeks=N, their trends; /peloton/classes.json, the Peloton
+row classes indexed by tools/peloton_plans.py (for the Classes page), when there is one; and
+/update.json, the installed version and any newer one (update.py). Its one write: POST
+/update/install, from this page only and never while rowing, which asks the updater to run.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from pathlib import Path
 
 from .. import sessions
 from .. import status as status_file
+from . import update
 
 log = logging.getLogger("smartrow_bridge.web")
 
@@ -130,12 +133,45 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
             elif route in FILES:
                 name, content_type = FILES[route]
                 self._send(HTTPStatus.OK, (HERE / name).read_bytes(), content_type)
+            elif route == "/update.json":  # the page asks once when opened, then while an update runs
+                query = self.path.split("?", 1)[1] if "?" in self.path else ""
+                version = update.installed()
+                body = {"installed": version, "progress": update.progress(),
+                        "rowing": update.rowing(status_payload(path))}
+                if "check=1" in query.split("&"):
+                    body["newer"] = update.newer(version)
+                self._send(HTTPStatus.OK, json.dumps(body).encode(), "application/json")
             elif route == "/manifest.webmanifest":
                 self._send(HTTPStatus.OK, json.dumps(MANIFEST).encode(), "application/manifest+json")
             else:
                 self._send(HTTPStatus.NOT_FOUND, b"Not found\n", "text/plain; charset=utf-8")
 
         do_HEAD = do_GET
+
+        def do_POST(self) -> None:  # noqa: N802 - the one thing the page can ask: install the update
+            if self.path.split("?", 1)[0] != "/update/install":
+                self._send(HTTPStatus.NOT_FOUND, b"Not found\n", "text/plain; charset=utf-8")
+                return
+            # Only this page may ask: a browser sends Origin with a POST, and another site's differs.
+            origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
+            if not host or origin.split("://", 1)[-1] != host:
+                self._send(HTTPStatus.FORBIDDEN, b"Not from this page\n", "text/plain; charset=utf-8")
+                return
+            if update.rowing(status_payload(path)):
+                self._send(HTTPStatus.CONFLICT, b"Finish your row first\n", "text/plain; charset=utf-8")
+                return
+            running = update.progress()
+            if running and running.get("state") == "running" and time.time() - running.get("time", 0) < 600:
+                self._send(HTTPStatus.CONFLICT, b"Already updating\n", "text/plain; charset=utf-8")
+                return
+            try:
+                update.request_install()
+            except OSError as exc:
+                log.warning("Update request not written: %s", exc)
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE,
+                           b"Updater not set up: run install.sh once by hand\n", "text/plain; charset=utf-8")
+                return
+            self._send(HTTPStatus.ACCEPTED, b"Update started\n", "text/plain; charset=utf-8")
 
         def log_message(self, fmt: str, *args) -> None:  # one request a second: keep the journal quiet
             log.debug("%s %s", self.address_string(), fmt % args)

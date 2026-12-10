@@ -54,6 +54,25 @@ install -d -m 755 -o "${SUDO_USER:-root}" /var/lib/smartrow-bridge/peloton
 # moves it to done/ once it starts.
 install -d -m 755 -o "${SUDO_USER:-root}" /var/lib/smartrow-bridge/workouts
 
+# What's installed, for the web page's Update button (smartrow_bridge/web/update.py): this clone's
+# commit, branch and GitHub address. Git runs as the clone's owner (root may not use another user's clone).
+owner=$(stat -c %U .)
+gitq() { runuser -u "$owner" -- git -C "$PWD" "$@" 2>/dev/null; }
+if commit=$(gitq rev-parse HEAD); then
+    python3 - "$PREFIX/VERSION.json" "$commit" "$(gitq rev-parse --abbrev-ref HEAD)" \
+        "$(gitq log -1 --format=%cI)" "$(gitq log -1 --format=%s)" "$(gitq remote get-url origin)" <<'PY'
+import json, sys
+path, commit, branch, date, subject, remote = sys.argv[1:]
+json.dump({"commit": commit, "branch": branch, "date": date, "subject": subject, "remote": remote},
+          open(path, "w"))
+PY
+    chmod 644 "$PREFIX/VERSION.json"
+else
+    rm -f "$PREFIX/VERSION.json"  # not a git clone: no Update button
+fi
+# The update request folder: the web page (an unprivileged user) may drop a file in it, no more.
+install -d -m 1733 /var/lib/smartrow-bridge/update
+
 if [[ ! -f /etc/default/smartrow-bridge ]]; then
     install -m 644 deploy/smartrow-bridge.env /etc/default/smartrow-bridge
 fi
@@ -74,7 +93,8 @@ systemctl enable --now smartrow-wifi-watchdog.timer
 # classes. Runs as the user who ran this, from this folder; does nothing until tools/peloton_auth.py setup.
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
     for unit in smartrow-peloton@.service smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer \
-                smartrow-peloton-calendar.service smartrow-peloton-calendar.timer; do
+                smartrow-peloton-calendar.service smartrow-peloton-calendar.timer \
+                smartrow-update.service smartrow-update.path; do
         sed -e "s|@USER@|$SUDO_USER|g" -e "s|@REPO@|$PWD|g" "deploy/$unit" > "/etc/systemd/system/$unit"
         chmod 644 "/etc/systemd/system/$unit"
     done
@@ -82,6 +102,8 @@ if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
     systemctl enable --now smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer
     # Daily: planned Peloton rows on the intervals.icu calendar get the class's skyline.
     systemctl enable --now smartrow-peloton-calendar.timer
+    # The web page's Update button: a request file starts the updater (tools/update_pi.sh).
+    systemctl enable --now smartrow-update.path
 fi
 
 # Optional screen (tools/setup_display.sh): keep its libraries and files up to date.

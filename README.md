@@ -166,6 +166,14 @@ connection, so the only `SmartRow-<number>` you can see is the Pi's copy.
 
 Updating: `cd ~/smartrow-bridge && git pull && sudo bash install.sh`.
 
+**Or from the web page:** when GitHub has a newer version, an **Update** button appears in the page's top bar
+(checked once, when you open the page; hidden while you're rowing). It lists what's new; **Install now** runs
+`tools/update_pi.sh`, which does the same pull and install, then checks the bridge keeps running for 25 s and
+puts the previous version back if it doesn't. Nothing installs on its own, and never during a row. Its log:
+`/var/lib/smartrow-bridge/update/last-update.log`. The button needs one install by hand first (to set up
+`smartrow-update.path`). Bluetooth pairing keys, if an app ever bonds with the Pi, are kept in
+`/var/lib/smartrow-bridge/bluetooth-keys.json`, so a bond survives restarts and updates.
+
 Pulley firmware updates still come from the SmartRow app talking to the real pulley: stop the bridge first
 (`sudo systemctl stop smartrow-bridge`), update, start it again.
 

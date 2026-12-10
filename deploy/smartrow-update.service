@@ -1,0 +1,13 @@
+# Install the newest version from GitHub when the web page asks (tools/update_pi.sh): pull as the
+# clone's owner, run install.sh, check the bridge came back, else put the previous version back.
+# The script is copied to /run first, because the pull can change it while it runs.
+# install.sh fills in the repo folder and user.
+[Unit]
+Description=SmartRow bridge update (asked for from the web page)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'install -m 755 @REPO@/tools/update_pi.sh /run/smartrow-update.sh && exec /bin/bash /run/smartrow-update.sh @REPO@ @USER@'
+TimeoutStartSec=15min

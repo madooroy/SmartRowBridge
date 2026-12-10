@@ -146,6 +146,15 @@
   /* Saved session summary */
   #session { overflow-y: auto; -webkit-user-select: text; user-select: text; }
   #layout.reviewing aside { display: none !important; }
+  #updBtn { color: var(--green); border-color: var(--green); }
+  #update h2 { margin: 0; font-size: calc(var(--label) * 1.6); }
+  #update .dimline { color: var(--dim); font-size: var(--label); line-height: 1.45; }
+  #update ul { margin: 6px 0 0 1.2em; padding: 0; line-height: 1.5; font-size: calc(var(--label) * 1.1); }
+  #updInstall { font-size: calc(var(--label) * 1.25); padding: .6em 1em; background: #1d3a24; border-color: var(--green); }
+  #updWait { border: 1px solid var(--amber); color: var(--amber); border-radius: 10px; padding: .6em .8em; }
+  #updSteps div { padding: .25em 0; font-size: calc(var(--label) * 1.15); }
+  #updSteps .done { color: var(--green); } #updSteps .now { color: var(--amber); } #updSteps .todo { color: var(--dim); }
+  #updResult.ok { color: var(--green); } #updResult.bad { color: var(--red); }
   .sessbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .sessbar select { flex: 1; min-width: 12em; font: inherit; font-size: var(--label); color: var(--fg);
     background: var(--tile); border: 1px solid var(--faint); border-radius: 10px; padding: 6px 8px; }
@@ -243,6 +252,7 @@
   <span id="where">Connecting…</span>
   <span id="awake" hidden title="This page is keeping the screen on">screen stays on</span>
   <button id="close" hidden>Close</button>
+  <button id="updBtn" hidden title="A newer version of the bridge is on GitHub">● Update</button>
   <button id="sessBtn" hidden title="Saved summaries of your sessions">Sessions</button>
   <button id="classesBtn" hidden title="Peloton row classes, ranked by their class plans">Classes</button>
   <button id="full" hidden title="Hide the browser's address bar (swipe from the top edge, or tap again, to leave)">Full screen</button>
@@ -427,6 +437,18 @@
         Challenging 1.0, Max 1.3; Recovery and untargeted 0.45), root-mean-square over the class, like cycling's
         intensity factor. Load: intensity² × hours × 100. From Peloton's own class plans, not members' votes.</div>
     </section>
+    <section id="update">
+      <div class="sessbar"><button id="uBack">‹ Live</button></div>
+      <h2 id="updTitle">Update available</h2>
+      <div class="dimline" id="updInstalled"></div>
+      <div class="tile" id="updNewTile"><div class="label" id="updNewLabel">WHAT'S NEW</div><ul id="updNew"></ul></div>
+      <button id="updInstall">Install now</button>
+      <div id="updWait" hidden>Finish your row first. Install comes back 30 s after your last stroke.</div>
+      <div class="dimline" id="updAbout">Takes about a minute. The bridge restarts, so Peloton and SmartRow reconnect by
+        themselves. If the new version doesn't start, the previous one is put back.</div>
+      <div id="updSteps" hidden></div>
+      <div id="updResult" class="dimline" hidden></div>
+    </section>
   </main>
   <aside id="history"></aside>
 </div>
@@ -458,6 +480,7 @@ const RATING = { good: C.green, ok: C.amber, short: C.red };
 
 const $ = (id) => document.getElementById(id);
 let state = null, stateAt = 0, recallUntil = 0, closedIndex = null, failures = 0;
+let upd = null, updPolling = null;  // the Update button's state (see "update" below)
 let reviewing = false, sessionList = [], openSession = null, seenSession = null;
 try { seenSession = localStorage.getItem("seenSession"); } catch (e) { /* storage off: fine */ }
 
@@ -1027,6 +1050,7 @@ setInterval(() => {  // ten times a second (slower when the browser holds this p
 
 function render() {
   const st = state, now = Date.now() / 1000;
+  updateButton(st);
   $("close").hidden = true;
   $("wk").hidden = true;
   if (reviewing) return;  // a saved session is open: leave it until "Live"
@@ -2939,6 +2963,100 @@ async function keepAwake() {
 }
 document.addEventListener("visibilitychange", keepAwake);  // the lock is dropped whenever the page is hidden
 keepAwake();
+
+// ------------------------------------------------------------------ update (web/update.py, tools/update_pi.sh)
+// Checked once, when the page opens: the button shows only if GitHub has a newer version, and never while
+// rowing. Nothing installs without a tap on "Install now"; the Pi refuses it while you're rowing too.
+
+const isRowing = (st) => !!st && st.age_s != null && st.age_s <= 10 && (!!st.rowing || (st.coach && st.coach.idle === false));
+const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+async function checkUpdate() {
+  try {
+    const r = await fetch("/update.json?check=1", { cache: "no-store" });
+    if (r.ok) upd = await r.json();
+  } catch (e) { upd = null; }
+  updateButton(state);
+}
+
+function updateButton(st) {
+  const running = upd && upd.progress && upd.progress.state === "running";
+  const available = upd && upd.newer && upd.newer.available;
+  $("updBtn").hidden = !(available || running) || isRowing(st);
+  if ($("update").classList.contains("on")) renderUpdate(st);
+}
+
+function renderUpdate(st) {
+  const v = upd && upd.installed, n = (upd && upd.newer) || {}, p = upd && upd.progress;
+  $("updInstalled").textContent = v ? `Installed: ${fmtDate(v.date)} · ${v.subject}` : "";
+  const commits = (n.commits || []).slice().reverse();
+  $("updNewLabel").textContent = `WHAT'S NEW (${n.count || commits.length} CHANGE${(n.count || commits.length) === 1 ? "" : "S"})`;
+  $("updNew").innerHTML = commits.map((c) => `<li>${esc(c.subject)}</li>`).join("");
+  const busy = p && p.state === "running" && Date.now() / 1000 - p.time < 600;
+  const rowingNow = isRowing(st);
+  $("updNewTile").hidden = !commits.length;
+  $("updInstall").hidden = busy || rowingNow || !n.available;
+  $("updWait").hidden = !rowingNow || busy;
+  $("updAbout").hidden = busy;
+  $("updTitle").textContent = busy ? "Installing…" : n.available ? "Update available" : "Up to date";
+  const order = ["download", "install", "verify", "rollback", "done"];
+  const labels = { download: "Download", install: "Install", verify: "Check the bridge came back", done: "Done" };
+  $("updSteps").hidden = !busy;
+  if (busy) {
+    const at = order.indexOf(p.step);
+    const steps = p.step === "rollback" ? ["download", "install", "verify", "rollback"] : ["download", "install", "verify", "done"];
+    $("updSteps").innerHTML = steps.map((k) => {
+      const i = order.indexOf(k), cls = i < at ? "done" : i === at ? "now" : "todo";
+      const mark = cls === "done" ? "✓" : cls === "now" ? "◌" : "○";
+      const text = cls === "now" ? p.message : (labels[k] || "Put the previous version back");
+      return `<div class="${cls}">${mark} ${esc(text)}</div>`;
+    }).join("");
+  }
+  const finished = p && p.state !== "running" && updPolling !== null;
+  $("updResult").hidden = !finished;
+  if (finished) {
+    $("updResult").className = `dimline ${p.state === "done" ? "ok" : "bad"}`;
+    $("updResult").textContent = (p.state === "done" ? "✓ " : "✕ ") + p.message
+      + (p.state === "done" && p.to ? " The page reloads in 3 s." : "");
+  }
+}
+
+async function pollUpdate() {
+  try {
+    const r = await fetch("/update.json", { cache: "no-store" });
+    if (r.ok) Object.assign(upd || (upd = {}), await r.json());
+  } catch (e) { /* the web page restarts during the install: keep asking */ }
+  renderUpdate(state);
+  const p = upd && upd.progress;
+  if (p && p.state !== "running" && Date.now() / 1000 - p.time < 600) {
+    clearInterval(updPolling);
+    if (p.state === "done" && p.to) setTimeout(() => location.reload(), 3000);
+  }
+}
+
+$("updBtn").addEventListener("click", () => {
+  reviewing = true;
+  $("layout").classList.add("reviewing");
+  show("update");
+  renderUpdate(state);
+});
+$("uBack").addEventListener("click", closeSessionView);
+$("updInstall").addEventListener("click", async () => {
+  $("updInstall").hidden = true;
+  let r;
+  try { r = await fetch("/update/install", { method: "POST" }); } catch (e) { r = null; }
+  if (!r || !r.ok) {
+    $("updResult").hidden = false;
+    $("updResult").className = "dimline bad";
+    $("updResult").textContent = "✕ " + (r ? (await r.text()).trim() : "Can't reach the Pi.");
+    $("updInstall").hidden = false;
+    return;
+  }
+  upd.progress = { state: "running", step: "download", message: "Starting…", time: Date.now() / 1000 };
+  renderUpdate(state);
+  updPolling = setInterval(pollUpdate, 2000);
+});
+checkUpdate();
 
 // Over plain http (no wake lock): a tiny silent video playing on a loop keeps most phones' screens on
 // (the trick NoSleep.js uses). Browsers only let it start from a tap, so the first tap on the page starts it.

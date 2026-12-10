@@ -47,6 +47,10 @@ BODY_SENSOR_OTHER = 0x00
 # seconds to catch. 100 ms is within Apple's recommended range for accessories and
 # gets the devices listed quickly; the Pi is mains powered, so the cost is nil.
 ADVERTISING_INTERVAL_MS = 100
+# Bonding keys, if an app ever bonds with one of the virtual devices (iOS apps may). Without a file
+# Bumble keeps them in memory only, so after any restart the app's saved key would be refused and
+# the app would need "Forget This Device". Kept with the bridge's other data; created on first bond.
+KEYS_FILE = "/var/lib/smartrow-bridge/bluetooth-keys.json"
 
 _PROPERTIES = {
     "broadcast": Characteristic.Properties.BROADCAST,
@@ -275,6 +279,7 @@ class BridgePeripheral:
         self.device = Device.with_hci(
             self.fitness_name, Address(self.clone_address), self._transport.source, self._transport.sink
         )
+        self.device.config.keystore = f"JsonKeyStore:{KEYS_FILE}"  # read at power_on
         services = self._build_services()
         self.device.add_services(services)
         if self.hr_sensor is not None:
@@ -355,6 +360,7 @@ class BridgePeripheral:
                 asyncio.get_running_loop().create_task(self._update_advertising())
 
         connection.on("disconnection", on_disconnection)
+        _log_security(connection)
         if self._legacy_advertising:
             asyncio.get_running_loop().create_task(self._update_advertising())
 
@@ -404,3 +410,18 @@ class BridgePeripheral:
         await self.device.notify_subscribers(self._rower_data, ftms.encode_rower_data(metrics, self.heart_rate))
         if self._fitness_connections:
             self.ftms_updates_sent += 1
+
+
+def _log_security(connection: Connection) -> None:
+    """Log pairing and encryption on a connection: no app is known to pair with the bridge, so if
+    one starts to (Peloton after an update, say), the log shows who, and whether it worked."""
+    peer = connection.peer_address
+    connection.on("pairing_start", lambda: log.info("Pairing started by %s", peer))
+    connection.on("pairing", lambda keys: log.info("Paired with %s (keys saved, kept across restarts)", peer))
+    connection.on("pairing_failure", lambda reason: log.warning("Pairing with %s failed (reason %s)", peer, reason))
+    connection.on("connection_encryption_change",
+                  lambda: log.info("Connection to %s is now %s", peer,
+                                   "encrypted" if getattr(connection, "is_encrypted", True) else "not encrypted"))
+    connection.on("connection_encryption_failure",
+                  lambda error: log.warning("Encryption with %s failed (%s): it may hold an old key; "
+                                            "forget the device on it and pair again", peer, error))
