@@ -94,7 +94,8 @@ systemctl enable --now smartrow-wifi-watchdog.timer
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
     for unit in smartrow-peloton@.service smartrow-peloton-after-row.timer smartrow-peloton-weekly.timer \
                 smartrow-peloton-calendar.service smartrow-peloton-calendar.timer \
-                smartrow-update.service smartrow-update.path; do
+                smartrow-update.service smartrow-update.path \
+                smartrow-library.service smartrow-library.timer; do
         sed -e "s|@USER@|$SUDO_USER|g" -e "s|@REPO@|$PWD|g" "deploy/$unit" > "/etc/systemd/system/$unit"
         chmod 644 "/etc/systemd/system/$unit"
     done
@@ -104,6 +105,8 @@ if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
     systemctl enable --now smartrow-peloton-calendar.timer
     # The web page's Update button: a request file starts the updater (tools/update_pi.sh).
     systemctl enable --now smartrow-update.path
+    # Daily copy of the class library to your private GitHub repository (tools/setup_library.sh).
+    systemctl enable --now smartrow-library.timer
 fi
 
 # Optional screen (tools/setup_display.sh): keep its libraries and files up to date.

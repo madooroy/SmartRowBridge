@@ -174,6 +174,13 @@ puts the previous version back if it doesn't. Nothing installs on its own, and n
 `smartrow-update.path`). Bluetooth pairing keys, if an app ever bonds with the Pi, are kept in
 `/var/lib/smartrow-bridge/bluetooth-keys.json`, so a bond survives restarts and updates.
 
+**Class library, readable from anywhere (optional):** the Pi can copy the Peloton class library (the Classes
+page's index, its update times and your Peloton history) to a **private** GitHub repository every morning at
+06:15, so you can read it away from home. Create an empty private repository, then on the Pi run
+`bash tools/setup_library.sh OWNER/NAME` and paste the key it shows into the repository's Settings > Deploy
+keys (with write access). Before every copy the Pi checks the repository is private (an anonymous look-up must
+fail) and sends nothing if it is public or the check can't be made. Sign-ins and keys are never copied.
+
 Pulley firmware updates still come from the SmartRow app talking to the real pulley: stop the bridge first
 (`sudo systemctl stop smartrow-bridge`), update, start it again.
 

@@ -1,0 +1,11 @@
+# Daily, after the class list and calendar updates (05:40).
+[Unit]
+Description=Copy the Peloton class library to GitHub, daily
+
+[Timer]
+OnCalendar=*-*-* 06:15
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+# Daily copy of the Peloton class library to your PRIVATE GitHub repository (tools/publish_library.sh;
+# set up with tools/setup_library.sh). Does nothing until set up. install.sh fills in the user and folder.
+[Unit]
+Description=Copy the Peloton class library to a private GitHub repository
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+EnvironmentFile=-/etc/default/smartrow-bridge
+WorkingDirectory=@REPO@
+ExecStart=/bin/bash @REPO@/tools/publish_library.sh
+Nice=10
