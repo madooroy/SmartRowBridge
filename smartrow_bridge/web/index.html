@@ -3013,6 +3013,10 @@ function renderUpdate(st) {
     }).join("");
   }
   const finished = p && p.state !== "running" && updPolling !== null;
+  if (finished && p.state === "done") {  // installed: no offer left on screen while the page reloads
+    $("updTitle").textContent = "Updated";
+    $("updInstall").hidden = $("updNewTile").hidden = $("updAbout").hidden = true;
+  }
   $("updResult").hidden = !finished;
   if (finished) {
     $("updResult").className = `dimline ${p.state === "done" ? "ok" : "bad"}`;
