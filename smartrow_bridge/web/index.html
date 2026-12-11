@@ -2971,7 +2971,9 @@ keepAwake();
 const isRowing = (st) => !!st && st.age_s != null && st.age_s <= 10 && (!!st.rowing || (st.coach && st.coach.idle === false));
 const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
+let updCheckedAt = 0;
 async function checkUpdate() {
+  updCheckedAt = Date.now();
   try {
     const r = await fetch("/update.json?check=1", { cache: "no-store" });
     if (r.ok) upd = await r.json();
@@ -3061,6 +3063,15 @@ $("updInstall").addEventListener("click", async () => {
   updPolling = setInterval(pollUpdate, 2000);
 });
 checkUpdate();
+// A home-screen app isn't reloaded when you go back to it (iOS keeps the page alive for days), so
+// coming back to it counts as opening the page: check again if the last check is 10+ minutes old.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - updCheckedAt > 600000 && updPolling === null) checkUpdate();
+});
+// A page left open (the tablet, a home-screen app) checks again every 6 hours, never while rowing.
+setInterval(() => {
+  if (Date.now() - updCheckedAt > 6 * 3600000 && updPolling === null && !isRowing(state)) checkUpdate();
+}, 600000);
 
 // Over plain http (no wake lock): a tiny silent video playing on a loop keeps most phones' screens on
 // (the trick NoSleep.js uses). Browsers only let it start from a tap, so the first tap on the page starts it.
