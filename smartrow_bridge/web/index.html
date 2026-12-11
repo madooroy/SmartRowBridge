@@ -2452,65 +2452,43 @@ function glossary(s) {
   const levels = ["Recovery", "Easy", "Moderate", "Challenging", "Max"]
     .map((n) => [n, w(n)]).filter(([, v]) => v).map(([n, v]) => `${n} ${v}`).join(", ");
   return [
-    ["The drive", C.fg, "The pull: from the catch (knees up, arms out) to the finish (legs flat, handle at the body). " +
-      "Measured in cm of handle travel."],
-    ["Force curve", C.blue, "How hard the handle is pulled at each point of the drive, in newtons (100\u00a0N is about " +
-      "10\u00a0kg). A thin line per stroke; pink: their average, smoothed for reading; dashed: the average Easy " +
-      "stroke it is compared with."],
-    ["Effort levels", C.fg, (s.ftp
-      ? `${levels}. The names follow Peloton\u2019s; the watts are what count.`
-      : `Set from ${my} Easy pace.`) +
-      // How long each level is meant to be holdable, from Peloton's own class plans (555 classes:
-      // tools/peloton_plans.py): the ceilings, though classes mostly use shorter blocks.
-      " Each is meant to be holdable for about: Easy an hour; Moderate 20–30 min (a 5K); " +
-      "Challenging 8–10 min (a 2K), though classes mostly use it for 30 s to 2 min; " +
-      "Max a minute at most, usually short sprints. In most rowing programmes the stroke rate rises only a little " +
-      "with effort (steady about 18\u201322\u00a0spm, hard efforts mid-to-high 20s): the extra power comes from a harder push. " +
-      "I1, I2: each harder effort, found by the coach."],
-    ...(s.workout ? [["Workout", PLAN_COLOUR, `A planned workout (${s.workout.name}), followed step by step: its targets are ` +
-      "the dashed line. A step is on target when its average power is within " +
-      `${(s.workout.tolerance || {}).pct ?? 5}% of the target, leaving out its first ${(s.workout.tolerance || {}).settle_s ?? 8} s ` +
-      "(the change of pace); \u201con target\u201d % is the share of its strokes that were."]] : []),
-    ["Finish", C.fg, `Share of the force in the second half of the drive, against ${my} usual at that level. ` +
-      "\u22125% means 5% less there; within 5% is normal. A fading finish is the classic sign of tiring."],
-    ["Length", C.fg, (s.avg_length_cm ?? 1) > 0 ? "How far the handle travels each stroke, against the Easy rowing just before."
-      : "How far the handle travels each stroke. Not in this export, so not shown."],
-    ["Consistency", C.fg, "How much the curve changes from stroke to stroke, as a multiple of Easy rowing: " +
-      "1.0\u00d7 is as steady as Easy; from 1.4\u00d7 the coach calls it uneven."],
-    ["Stall after the peak", C.amber, "The force stops falling for a moment just after the peak, then falls again: " +
-      "a hitch at a handover, legs to back or back to arms. Shaded on the curve; flagged from 25% of strokes, " +
-      "small from 10%."],
-    ["Over the effort", C.fg, "An effort of 2\u00a0min or more against its own first third: did power, finish, length " +
-      "or the stall slip by the end? Needs no Easy rowing, so a race or a hard start is judged too."],
-    ...(s.rhythm ? [["Rhythm", C.fg, "Drive time against recovery time. 1:2 means the recovery takes twice as long " +
-      "as the drive, the usual aim at low rates; at higher rates it shortens. " +
+    ["The drive", C.fg, "The pull, from the catch (knees up, arms out) to the finish (legs flat, handle at the body)."],
+    ["Force curve", C.blue, "How hard the handle is pulled through the drive (100\u00a0N \u2248 10\u00a0kg). " +
+      "Thin lines: each stroke; pink: their average; dashed: the usual Easy stroke."],
+    ["Effort levels", C.fg, (s.ftp ? `${levels}. ` : `Set from ${my} Easy pace. `) +
+      // How long each level can be held: the longest blocks in 1,529 Peloton row class plans (tools/peloton_plans.py).
+      "Holdable for about: Easy an hour; Moderate 20\u201330 min; Challenging up to 8\u201310 min (mostly " +
+      "30\u00a0s\u20132 min); Max 30\u00a0s or less. More power should come from a harder push, not a higher " +
+      "stroke rate. I1, I2: the efforts the coach found."],
+    ...(s.workout ? [["Workout", PLAN_COLOUR, `${s.workout.name}: the dashed line is its targets. A step is on target ` +
+      `within ${(s.workout.tolerance || {}).pct ?? 5}% of it (first ${(s.workout.tolerance || {}).settle_s ?? 8}\u00a0s left out).`]] : []),
+    ["Finish", C.fg, `Force in the second half of the drive against ${my} usual. Within 5% is normal; ` +
+      "a fading finish is a sign of tiring."],
+    ["Length", C.fg, (s.avg_length_cm ?? 1) > 0 ? "Handle travel per stroke, against the Easy rowing just before."
+      : "Handle travel per stroke: not in this export."],
+    ["Consistency", C.fg, "How much the curve changes stroke to stroke, against Easy rowing: 1.4\u00d7 or more is uneven."],
+    ["Stall after the peak", C.amber, "The force pauses just after the peak: a hitch at a handover, legs to back " +
+      "or back to arms. Shaded on the curve."],
+    ["Over the effort", C.fg, "Efforts of 2\u00a0min or more: did power, finish, length or the stall slip by the end?"],
+    ...(s.rhythm ? [["Rhythm", C.fg, "Drive time to recovery time: about 1:2 at low rates, shorter as the rate rises. " +
       (((s.rhythm.easy || {}).source === "seat")
-        ? "Timed with the seat sensor and the pulley: the drive from the seat leaving the front to the load ending " +
-          "(the paddle running on; the hands reach the body about 0.1\u20130.2\u00a0s later), the recovery from there " +
-          "to the next catch. On the screen\u2019s bar: legs (dark blue until the " +
-          "handle takes load), body and arms (light blue), parked after the finish (grey: hands away and body over " +
-          "before the knees rise), the slide (dark grey)."
-        : s.rower ? "" : "The drive is estimated from the pulley\u2019s drive signal, to about 0.1\u00a0s over many strokes.")]] : []),
-    ...((s.ladders || []).length ? [["Ladder", C.fg, "Steady steps, each a set power above the one before. Per step: " +
-      "where the extra power came from (stroke rate, force, drive time) and how heart rate followed."]] : []),
-    ...(s.wbal && s.wbal.min_pct < WBAL_SHOW_PCT ? [["W\u2032bal", AVG_COLOUR, `What is left of W\u2032 (${(s.wbal.w_prime / 1000).toFixed(1)}\u00a0kJ), the work ` +
-      "that can be done above threshold power. It drains above threshold, and refills below it, slower as it " +
-      "fills (Skiba)."]] : []),
-    ["Late push", C.fg, "The peak force comes later in the drive than in Easy rowing: the legs pushed late, or " +
-      "hardly at all and the back and arms did the work."],
+        ? "Bar: legs (dark blue), body and arms (light blue), parked at the finish (grey), the slide (dark grey)."
+        : s.rower ? "" : "Estimated from the pulley\u2019s drive signal.")]] : []),
+    ...((s.ladders || []).length ? [["Ladder", C.fg, "Steps, each a set power higher: where the extra power " +
+      "came from (rate, force, drive time) and how heart rate followed."]] : []),
+    ...(s.wbal && s.wbal.min_pct < WBAL_SHOW_PCT ? [["W\u2032bal", AVG_COLOUR, `What is left of W\u2032 ` +
+      `(${(s.wbal.w_prime / 1000).toFixed(1)}\u00a0kJ), the work above threshold: drains above it, refills below.`]] : []),
+    ["Late push", C.fg, "The peak force comes later in the drive than in Easy rowing: the legs pushed late, or the back and arms did their work."],
     ["Colours", C.green, "Green: as it should be. Amber: worth a look. Red: clearly off."],
   ];
 }
 // Under the list: what the pulley can and can't tell, and what tells the rest.
-const glossaryNote = (s) => (isHandle(s) ? "These curves come from a SmartRow handle, recorded differently from the " +
-  "pulley's: the coach's shape checks (finish, stall after the peak) were built on the pulley, so they aren't judged here. " :
+const glossaryNote = (s) => (isHandle(s) ? "From a SmartRow handle: the finish and stall checks were built on the " +
+  "pulley, so they aren't judged here. " :
   (s.intervals || []).some((i) => i.rating === "unknown" && !i.no_reference)
-  ? "Here the sensor stops at about 140 cm of handle travel, before the end of this drive, so the finish isn't read. " : "") +
-  `All of this comes from the ${s.rower ? "SmartRow sensor" : "pulley"} alone: it measures how hard and how far the handle is ` +
-  "pulled, not which muscles pull it. An early pull with the arms, say, shows only as a curve of a different shape. " +
-  (s.rower ? "Filming a row side-on is what ties the curves to the body."
-           : "Filming my rows side-on is what ties the curves to the body: it\u2019s how my stall was traced to the " +
-             "legs-to-back handover.");
+  ? "The sensor stops at about 140 cm here, so the finish isn't read. " : "") +
+  `The ${s.rower ? "SmartRow sensor" : "pulley"} measures how hard and how far the handle is pulled, not which ` +
+  "muscles pull it: side-on video ties the curves to the body.";
 
 function glossaryCard(s) {
   const { cv, g, text } = cardCanvas();
@@ -2530,8 +2508,8 @@ function glossaryCard(s) {
   const items = glossary(s), note = glossaryNote(s);
   const height = (z) => items.reduce((h, [, , def]) => h + (z + 6) + wrap(def, z - 3).length * (z + 2) + 10, 0)
                          + 6 + wrap(note, z - 4).length * (z + 2);
-  let z = 26;
-  while (z > 19 && P + 168 + height(z) > CARD_H - 70) z--;
+  let z = 32;
+  while (z > 21 && P + 168 + height(z) > CARD_H - 70) z--;
   let y = P + 168;
   for (const [term, colour, def] of items) {
     text(term, P, y, z, colour, true);
