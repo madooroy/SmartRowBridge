@@ -2,10 +2,11 @@
 # Copy the Peloton class library to a PRIVATE GitHub repository, so it can be read from anywhere
 # (by you, or by Claude in any chat), not only on the home network.
 #   bash tools/publish_library.sh        (the smartrow-library timer runs it daily as the repo's owner)
-# What is copied, into peloton/ in that repository:
+# What is copied, into peloton/ in that repository (and drawn as pages, classes/, by library_pages.py):
 #   classes.json  the Classes page's index (class plans, intensity, what you've taken)
 #   sync.json     when it was last updated
 #   history.json  your Peloton workout history (class ids and dates)
+#   classes/      pages GitHub shows: each length newest or hardest first, the ones you've taken, a skyline each
 # Never copied: the Peloton sign-in, intervals.icu or Strava keys, your rows or settings.
 # Set up once with tools/setup_library.sh OWNER/NAME. Until then this does nothing.
 # Safety: it pushes ONLY after GitHub confirms the repository is not public (an anonymous look-up
@@ -16,7 +17,8 @@ REPO=${SRB_LIBRARY_REPO:-}
 KEY=${SRB_LIBRARY_KEY:-$HOME/.ssh/rowing-data}
 WORK=${SRB_LIBRARY_WORK:-$HOME/.cache/rowing-data}
 INDEX=${SRB_PELOTON_INDEX:-/var/lib/smartrow-bridge/peloton/classes.json}
-CACHE=${SRB_PELOTON_CACHE:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/peloton-cache}
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+CACHE=${SRB_PELOTON_CACHE:-$HERE/../peloton-cache}
 
 if [[ -z "$REPO" ]]; then
     echo "Class library copy not set up (tools/setup_library.sh OWNER/NAME): nothing to do."
@@ -61,14 +63,21 @@ if (( copied == 0 )); then
     echo "No class library on this Pi yet (tools/peloton_plans.py index): nothing to copy."
     exit 0
 fi
-[[ -f README.md ]] || cat > README.md <<'MD'
+if [[ -f peloton/classes.json ]]; then
+    python3 "$HERE/library_pages.py" peloton/classes.json classes --updated "$(date '+%-d %b %Y, %H:%M')" \
+        || echo "Class pages not made (the data was still copied)." >&2
+fi
+cat > README.md <<'MD'
 # Rowing data (private)
 
 Copied daily by the Pi (SmartRowBridge `tools/publish_library.sh`). Keep this repository private.
 
-- `peloton/classes.json`: the Peloton class library as indexed by `tools/peloton_plans.py index`
+**[Browse the Peloton row classes](classes/README.md)**: by length, newest or hardest first, with skylines.
+
+- `peloton/classes.json`: the class library as indexed by `tools/peloton_plans.py index`
 - `peloton/sync.json`: when the library and your history were last updated
 - `peloton/history.json`: your Peloton workout history (class ids and start times)
+- `classes/`: the pages above, drawn from `classes.json` by `tools/library_pages.py`
 MD
 
 # 4. Commit and push, only when something changed.
