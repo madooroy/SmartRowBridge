@@ -17,6 +17,15 @@ finds the joints in each frame; from the side the camera sees best, per stroke:
                         arms out, body over, then knees; negative = still leaning back)
   elbow_at_knees_up     elbow angle at that moment (180 = arms straight)
 
+Not measured, because one side-on camera can't see it (NOT_FROM_ONE_SIDE; printed after each run
+and saved as pose_not_measured.json, so no one reads a gap as "fine"):
+  rounded back          the tracker gives a shoulder and a hip, so the trunk is a straight line: spine
+                        curve needs more points (or a marker-based system)
+  left-right balance    one arm or leg pulling harder, a twist or a lean to one side: a camera from the
+                        front or behind
+  heel lift             heel and toe points aren't reliable with straps and shoes
+  handle height         the hand is tracked, the handle line isn't; with the camera level it is only a guide
+
 Checked on 4 Nov 2026 against the screen-flash row: drive times agree with the pulley's flag
 to within 0.01 s per block; the recovery measure was checked on frames. Heel and toe points are
 not reliable with straps and shoes, so heel lift is not measured.
@@ -403,6 +412,23 @@ def summary(rows: list[dict], by: float) -> list[dict]:
     return out
 
 
+# What one side-on camera can't measure (after Rowing Tracker, which marks these "requires-multi-cam"
+# rather than guessing). Kept with the results so a missing number is never read as a good one.
+NOT_FROM_ONE_SIDE = {
+    "rounded_back": "the tracker gives one shoulder and one hip, so the trunk is a straight line; "
+                    "spine curve needs more points",
+    "left_right_balance": "one side pulling harder, a twist or a lean: needs a camera from the front or behind",
+    "heel_lift": "heel and toe points aren't reliable with straps and shoes",
+    "handle_height": "the hand is tracked, not the handle line; only a guide with the camera level",
+}
+
+
+def print_not_measured() -> None:
+    print("\nNot measured from one side-on camera:")
+    for name, why in NOT_FROM_ONE_SIDE.items():
+        print(f"  {name.replace('_', ' ')}: {why}")
+
+
 def print_summary(label: str, table: list[dict]) -> None:
     print(f"\n{label}")
     head = (f"{'from':>6} {'n':>3} {'spm':>5} {'W':>4} {'drive':>6} {'recov':>6} {'catch':>6} {'layback':>8} "
@@ -480,7 +506,10 @@ def main() -> None:
             w.writeheader()
             w.writerows(everything)
         (out / "pose_strokes.json").write_text(json.dumps(everything, indent=1), encoding="utf-8")
+        (out / "pose_not_measured.json").write_text(json.dumps(NOT_FROM_ONE_SIDE, indent=1), encoding="utf-8")
         print(f"\nPer-stroke results: {out / 'pose_strokes.csv'}")
+    if everything:
+        print_not_measured()
 
 
 if __name__ == "__main__":

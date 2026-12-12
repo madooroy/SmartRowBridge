@@ -136,3 +136,12 @@ class PicturesTest(unittest.TestCase):
             self.assertTrue(self.pv.pictures(video, t, marks, rows, path, seat_cm=lambda v: 48))
             img = cv2.imread(str(path))
             self.assertEqual(img.shape[:2], (self.pv.PANEL_H, 3 * self.pv.PANEL_W))  # one stroke, three moments
+
+
+class NotMeasuredTest(unittest.TestCase):
+    def test_one_camera_limits_listed(self):
+        import pose_video
+        self.assertIn("rounded_back", pose_video.NOT_FROM_ONE_SIDE)
+        self.assertIn("left_right_balance", pose_video.NOT_FROM_ONE_SIDE)
+        for name in pose_video.NOT_FROM_ONE_SIDE:
+            self.assertNotIn(name, pose_video.FIELDS)  # never a column that could be read as measured
