@@ -456,6 +456,176 @@ def _weighted_finish(intervals: list[dict]) -> float | None:
     return sum(i["finish_pct"] * i["duration_s"] for i in intervals) / total if total else None
 
 
+BEST_DISTANCES = (500, 1000, 2000, 5000)  # metres
+BEST_DURATIONS = (60, 300, 1200)  # seconds
+HOLD_MAX_S = 10.0  # a stroke's power counts until the next stroke, for at most this long (as stroke_work_j)
+
+
+def session_bests(strokes: list[dict]) -> dict:
+    """The fastest time over each BEST_DISTANCES stretch and the highest average power over each
+    BEST_DURATIONS stretch anywhere in one row ("bests so far": rows, not tests). Distance resets
+    (a new pulley count) split the row; a stretch never spans one."""
+    pts = [(s["t"], s["distance_m"], s.get("power_w") or 0) for s in strokes
+           if s.get("t") is not None and s.get("distance_m") is not None]
+    out: dict = {"time_s": {}, "power_w": {}}
+    pieces, cur = [], []
+    for p in pts:
+        if cur and (p[1] < cur[-1][1] or p[0] <= cur[-1][0]):
+            pieces.append(cur)
+            cur = []
+        cur.append(p)
+    if cur:
+        pieces.append(cur)
+    for piece in pieces:
+        if len(piece) < 2:
+            continue
+        t = [p[0] for p in piece]
+        d = [p[1] for p in piece]
+        for metres in BEST_DISTANCES:
+            if d[-1] - d[0] < metres:
+                continue
+            j, best = 0, None
+            for i in range(len(piece)):
+                while j < len(piece) and d[j] - d[i] < metres:
+                    j += 1
+                if j == len(piece):
+                    break
+                # the end lands between strokes j-1 and j: interpolate the time
+                span = d[j] - d[j - 1]
+                frac = (d[i] + metres - d[j - 1]) / span if span else 1.0
+                secs = t[j - 1] + frac * (t[j] - t[j - 1]) - t[i]
+                if best is None or secs < best:
+                    best = secs
+            if best is not None:
+                key = str(metres)
+                if key not in out["time_s"] or best < out["time_s"][key]:
+                    out["time_s"][key] = round(best, 1)
+        # work up to each stroke: each stroke's power held until the next (at most HOLD_MAX_S)
+        work = [0.0]
+        for k in range(1, len(piece)):
+            work.append(work[-1] + piece[k - 1][2] * min(t[k] - t[k - 1], HOLD_MAX_S))
+        for secs in BEST_DURATIONS:
+            if t[-1] - t[0] < secs:
+                continue
+            j, best = 0, None
+            for i in range(len(piece)):
+                while j < len(piece) and t[j] - t[i] < secs:
+                    j += 1
+                if j == len(piece):
+                    break
+                avg = (work[j] - work[i]) / (t[j] - t[i])
+                if best is None or avg > best:
+                    best = avg
+            if best is not None:
+                key = str(secs)
+                if key not in out["power_w"] or best > out["power_w"][key]:
+                    out["power_w"][key] = round(best)
+    return out
+
+
+def _unit_curve(curve: list[float], n: int = 24) -> list[float] | None:
+    """A force curve scaled to its own peak and resampled to n points."""
+    if not curve or len(curve) < 4:
+        return None
+    peak = max(curve)
+    if peak <= 0:
+        return None
+    m = len(curve)
+    out = []
+    for k in range(n):
+        x = k * (m - 1) / (n - 1)
+        i = min(int(x), m - 2)
+        f = x - i
+        out.append((curve[i] * (1 - f) + curve[i + 1] * f) / peak)
+    return out
+
+
+STEADY_BAND = 0.20  # Easy strokes for steadiness: within 20% of the row's steady power
+STEADY_MIN_PAIRS = 30
+
+
+def steadiness(strokes: list[dict], steady_power_w: float | None) -> float | None:
+    """Steadiness of Easy rowing, 0-100: 100 minus the average change from one stroke's curve to the
+    next (RMS over the drive, % of the peak), over Easy strokes after the first minute. The coach's
+    consistency measure, as an absolute number to follow week to week. None if too few strokes."""
+    if not steady_power_w:
+        return None
+    lo, hi = steady_power_w * (1 - STEADY_BAND), steady_power_w * (1 + STEADY_BAND)
+    changes, prev = [], None
+    for s in strokes:
+        curve = _unit_curve(s.get("force_n") or [])
+        easy = curve is not None and (s.get("t") or 0) >= 60 and lo <= (s.get("power_w") or 0) <= hi
+        if easy and prev is not None and s["t"] - prev[0] <= HOLD_MAX_S:
+            changes.append((sum((a - b) ** 2 for a, b in zip(curve, prev[1])) / len(curve)) ** 0.5)
+        prev = (s["t"], curve) if easy else None
+    if len(changes) < STEADY_MIN_PAIRS:
+        return None
+    return round(100 - 100 * sum(changes) / len(changes), 1)
+
+
+_stroke_cache: dict = {}  # session id -> (strokes file mtime, bests, steadiness): the web page asks often
+
+
+def stroke_measures(directory: str, record: dict) -> tuple[dict, float | None]:
+    """Bests and steadiness for one saved session, from its strokes file (memoised by file time)."""
+    sid = record.get("id")
+    path = Path(directory) / f"{sid}.strokes.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}, None
+    hit = _stroke_cache.get(sid)
+    if hit and hit[0] == mtime:
+        return hit[1], hit[2]
+    strokes = read_strokes(directory, sid) or []
+    bests = session_bests(strokes)
+    steady = steadiness(strokes, record.get("steady_power_w"))
+    _stroke_cache[sid] = (mtime, bests, steady)
+    return bests, steady
+
+
+def _clock(secs: float) -> str:
+    m, sec = divmod(secs, 60)
+    return f"{int(m)}:{sec:04.1f}" if secs < 600 else f"{int(m)}:{int(round(sec)):02d}"
+
+
+def new_bests(points: list[dict]) -> list[str]:
+    """The bests the latest row set (against every earlier row), as short phrases."""
+    rows = [p for p in points if p.get("bests")]
+    if len(rows) < 2:
+        return []
+    last, before = rows[-1], overall_bests(rows[:-1])
+    out = []
+    for key, v in (last["bests"].get("time_s") or {}).items():
+        cur = before["time_s"].get(key)
+        if cur is not None and v < cur["value"]:
+            out.append(f"{int(key) // 1000} km in {_clock(v)}" if int(key) >= 1000 else f"{key} m in {_clock(v)}")
+    for key, v in (last["bests"].get("power_w") or {}).items():
+        cur = before["power_w"].get(key)
+        if cur is not None and v > cur["value"]:
+            out.append(f"{int(key) // 60}-minute power {v} W")
+    return out
+
+
+def overall_bests(points: list[dict]) -> dict:
+    """The best of each across sessions, with the session that set it."""
+    out = {"time_s": {}, "power_w": {}, "steadiness": None}
+    for p in points:
+        b = p.get("bests") or {}
+        for key, v in (b.get("time_s") or {}).items():
+            cur = out["time_s"].get(key)
+            if cur is None or v < cur["value"]:
+                out["time_s"][key] = {"value": v, "id": p["id"], "started_at": p["started_at"]}
+        for key, v in (b.get("power_w") or {}).items():
+            cur = out["power_w"].get(key)
+            if cur is None or v > cur["value"]:
+                out["power_w"][key] = {"value": v, "id": p["id"], "started_at": p["started_at"]}
+        st = p.get("steadiness")
+        if st is not None and (out["steadiness"] is None or st > out["steadiness"]["value"]):
+            out["steadiness"] = {"value": st, "id": p["id"], "started_at": p["started_at"]}
+    return out
+
+
 def session_point(record: dict) -> dict:
     """One session's numbers for the progress charts."""
     iv = record.get("intervals") or []
@@ -621,6 +791,15 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
         r0, r1 = f"1:{ratio[0]:.1f}", f"1:{ratio[1]:.1f}"
         out.append(f"Rhythm in Easy rowing (seat sensor): " + (f"{r0} to {r1}" if r0 != r1 else f"held at {r1}") + f"; drive {drive[0]:.2f} to "
                    f"{drive[1]:.2f} s; parked after the finish {parked[0]:.2f} to {parked[1]:.2f} s.")
+    st = _trend(points, "steadiness")
+    if st:
+        a, b = st
+        verb = "rose" if b - a >= 1 else "fell" if a - b >= 1 else "held"
+        out.append(f"Steadiness in Easy rowing {verb} " + (f"from {a:.0f} to {b:.0f}" if verb != "held" else f"at about {b:.0f}")
+                   + " (100 = every stroke's curve the same as the one before).")
+    news = new_bests(points)
+    if news:
+        out.append("New best" + ("s" if len(news) > 1 else "") + " in your last row: " + ", ".join(news) + ".")
     return out
 
 
@@ -634,7 +813,10 @@ def progress(directory: str, weeks: int | None = None, now: float | None = None)
             continue
         record = read_session(directory, entry["id"])
         if record is not None and record.get("rowing_s", 0) >= 300:
-            points.append(session_point(record))
+            point = session_point(record)
+            if not point["drill"]:
+                point["bests"], point["steadiness"] = stroke_measures(directory, record)
+            points.append(point)
     rowed = points
     points = [p for p in points if not p.get("drill")]  # drills count as rowing done, not in the trends
     by_week: dict[str, dict] = {}
@@ -654,4 +836,4 @@ def progress(directory: str, weeks: int | None = None, now: float | None = None)
             by_week.setdefault(monday, {"week": monday, "sessions": 0, "distance_m": 0, "rowing_s": 0})
             day += timedelta(days=7)
     return {"weeks": weeks, "sessions": points, "by_week": sorted(by_week.values(), key=lambda w: w["week"]),
-            "findings": progress_findings(points, weeks, now)}
+            "bests": overall_bests(points), "findings": progress_findings(points, weeks, now)}

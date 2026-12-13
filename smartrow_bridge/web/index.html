@@ -155,6 +155,12 @@
   #updSteps div { padding: .25em 0; font-size: calc(var(--label) * 1.15); }
   #updSteps .done { color: var(--green); } #updSteps .now { color: var(--amber); } #updSteps .todo { color: var(--dim); }
   #updResult.ok { color: var(--green); } #updResult.bad { color: var(--red); }
+  .bests { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+  .bests > div { background: #111; border-radius: 10px; padding: 8px 10px; }
+  .bests .k { color: var(--dim); font-size: calc(var(--label) * .85); letter-spacing: .04em; }
+  .bests .v { font-size: calc(var(--label) * 1.9); font-weight: 700; }
+  .bests .w { color: var(--dim); font-size: calc(var(--label) * .85); }
+  .newbest { color: var(--green); font-weight: 700; }
   .sessbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .sessbar select { flex: 1; min-width: 12em; font: inherit; font-size: var(--label); color: var(--fg);
     background: var(--tile); border: 1px solid var(--faint); border-radius: 10px; padding: 6px 8px; }
@@ -346,6 +352,8 @@
       </div>
       <div class="sesstitle">Progress</div>
       <div class="tile"><div class="label">OVER THIS PERIOD</div><ul class="findings" id="pFindings"></ul></div>
+      <div class="tile" id="pBestsTile" hidden><div class="label" id="pBestsLabel">BESTS SO FAR</div>
+        <div class="bests" id="pBests"></div></div>
       <div class="charts" id="pCharts"></div>
       <div class="tile plist"><div class="label">SESSIONS · tap one for its summary</div><div id="pList"></div></div>
     </section>
@@ -1349,6 +1357,26 @@ function drawChart(canvas, { xs, series, bars = false, band = null, zero = null,
   }
 }
 
+// Bests so far (sessions.overall_bests): any stretch inside any row counts; not test efforts.
+let bestIds = new Set();
+function renderBests(d) {
+  const b = d.bests || {}, times = b.time_s || {}, power = b.power_w || {};
+  const tile = (k, v, at) => `<div><div class="k">${k}</div><div class="v">${v}</div><div class="w">${new Date(at.started_at * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</div></div>`;
+  const clock = (s) => s < 600 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`
+                               : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  const cells = [];
+  bestIds = new Set();
+  for (const m of ["500", "1000", "2000", "5000"]) if (times[m]) {
+    cells.push(tile(+m >= 1000 ? `${+m / 1000} km` : `${m} m`, clock(times[m].value), times[m])); bestIds.add(times[m].id); }
+  for (const s of ["60", "300", "1200"]) if (power[s]) {
+    cells.push(tile(`${+s / 60} MIN POWER`, `${power[s].value} W`, power[s])); bestIds.add(power[s].id); }
+  if (b.steadiness) cells.push(tile("STEADIEST EASY", Math.round(b.steadiness.value), b.steadiness));
+  $("pBestsTile").hidden = !cells.length;
+  $("pBestsLabel").innerHTML = (d.weeks ? "BESTS IN THIS PERIOD" : "BESTS SO FAR") +
+    ` <span style="color:${C.dim};letter-spacing:0">· any stretch inside a row counts · not test efforts yet</span>`;
+  $("pBests").innerHTML = cells.join("");
+}
+
 function renderProgress(d) {
   $("pFindings").innerHTML = (d.findings || []).map((f) => `<li>${f}</li>`).join("");
   const ss = d.sessions || [], xs = ss.map((p) => p.started_at);
@@ -1359,6 +1387,7 @@ function renderProgress(d) {
   if (ss.some((p) => p.brief || p.steady_odd))
     $("pFindings").innerHTML += `<li style="color:${C.dim}">Faint dots in the charts: rows under 8 minutes, or a steady stretch that was ` +
                                 `mis-read. They stay in the list but are left out of the trend lines and these sentences.</li>`;
+  renderBests(d);
   const charts = [
     { id: "cWeek", title: "DISTANCE PER WEEK", legend: "km rowed each week",
       opts: { xs: (d.by_week || []).map((w) => new Date(`${w.week}T12:00:00`).getTime() / 1000), bars: true,
@@ -1393,6 +1422,10 @@ function renderProgress(d) {
     { id: "cRatio", title: "YOUR EASY STROKE · RATIO (SEAT SENSOR)", legend: "recovery ÷ drive; line: about 1:2, the usual aim at low rates",
       opts: { xs, zero: 2, series: [of("rhythm_ratio", { colour: C.fg, line: true })],
               fmt: (v) => `1:${v.toFixed(1)}` } });
+  if (ss.filter((p) => p.steadiness != null).length >= 2) charts.push(
+    { id: "cSteady", title: "STEADINESS IN EASY ROWING (0-100)",
+      legend: "100 minus the average change from one stroke's curve to the next (% of its peak); higher = steadier",
+      opts: { xs, series: [of("steadiness", { colour: C.blue, line: true })], fmt: (v) => `${Math.round(v)}` } });
   if (hasHr) charts.push({ id: "cBeat", title: "WATTS PER HEARTBEAT (steady)",
     legend: "higher = more power for the same heart rate (aerobic fitness)",
     opts: { xs, series: [of("watts_per_beat", { colour: C.green, line: true })], fmt: (v) => v.toFixed(2) } });
@@ -1405,7 +1438,7 @@ function renderProgress(d) {
   for (const c of charts) drawChart($(c.id), c.opts);
   $("pList").innerHTML = ss.slice().reverse().map((p) =>
     `<div class="row" data-id="${p.id}"><span>${fmtWhen(p.started_at)}<div class="d">${fmtTime(p.rowing_s)} · ${p.intervals} interval${p.intervals === 1 ? "" : "s"}</div></span>
-      <span>${fmtKm(p.distance_m)}</span><span>${p.steady_power_w} W</span>
+      <span>${fmtKm(p.distance_m)}${(bestIds.has(p.id)) ? ' <span class="newbest">best</span>' : ""}</span><span>${p.steady_power_w} W</span>
       <span style="color:${p.finish_long !== null ? finishColour(p.finish_long) : C.dim}">${p.finish_long !== null ? signed(p.finish_long, "%") : "–"}</span></div>`
   ).join("") || `<div class="hint">No sessions in this period.</div>`;
 }
