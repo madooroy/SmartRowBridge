@@ -39,12 +39,13 @@
   header #where { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   header #awake { color: var(--dim); white-space: nowrap; }
 
-  #layout { flex: 1; display: grid; gap: var(--pad); min-height: 0; grid-template-columns: 1fr; }
+  #layout { flex: 1; display: grid; gap: var(--pad); min-height: 0; grid-template-columns: minmax(0, 1fr); }
   @media (min-width: 900px) and (min-aspect-ratio: 4/3) {
     #layout.with-history { grid-template-columns: minmax(0, 1fr) clamp(240px, 26vw, 360px); }
   }
-  main { display: flex; flex-direction: column; gap: var(--pad); min-height: 0; }
-  section { display: none; flex: 1; flex-direction: column; gap: var(--pad); min-height: 0; }
+  main { display: flex; flex-direction: column; gap: var(--pad); min-height: 0; min-width: 0; }
+  section { display: none; flex: 1; flex-direction: column; gap: var(--pad); min-height: 0; min-width: 0; }
+  section canvas { max-width: 100%; }  /* a drawn card or chart never widens the page past a phone's screen */
   section.on { display: flex; }
 
   .tile { background: var(--tile); border-radius: 12px; padding: var(--pad); min-width: 0; }
@@ -162,16 +163,17 @@
   .bests .w { color: var(--dim); font-size: calc(var(--label) * .85); }
   .newbest { color: var(--green); font-weight: 700; }
   .sessbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .sessbar select { flex: 1; min-width: 12em; font: inherit; font-size: var(--label); color: var(--fg);
+  /* min(…, 100%): on a phone a 12em menu in the large type is wider than the screen and pushed the page sideways */
+  .sessbar select { flex: 1 1 12em; min-width: min(12em, 100%); max-width: 100%; font: inherit; font-size: var(--label); color: var(--fg);
     background: var(--tile); border: 1px solid var(--faint); border-radius: 10px; padding: 6px 8px; }
   .sesstitle { font-size: clamp(20px, 4.5vmin, 40px); font-weight: 700; }
   .sesssub { color: var(--dim); font-size: var(--label); margin-top: 2px; }
-  .stats { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); }
+  .stats { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(min(9em, 100%), 1fr)); }
   .stats .value { font-size: clamp(20px, 3.6vmin, 40px); margin-top: 4px; white-space: nowrap; }
   .stats .sub { color: var(--dim); font-size: var(--label); margin-top: 2px; }
   .findings { margin: 0; padding-left: 1.2em; font-size: clamp(14px, 2.6vmin, 22px); line-height: 1.4; }
   .findings li { margin: 4px 0; }
-  .cards { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fill, minmax(17em, 1fr)); }
+  .cards { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fill, minmax(min(17em, 100%), 1fr)); }
   .card { display: flex; flex-direction: column; gap: 6px; }
   .card .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .card .name { font-weight: 700; font-size: clamp(15px, 2.4vmin, 22px); white-space: nowrap; }
@@ -183,9 +185,9 @@
   button.accent { border-color: var(--green); color: var(--green); }
   #progress { overflow-y: auto; }
   #photos { overflow-y: auto; }
-  .photos { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fill, minmax(16em, 1fr)); }
+  .photos { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fill, minmax(min(16em, 100%), 1fr)); }
   .photos img { width: 100%; border-radius: 12px; display: block; -webkit-touch-callout: default; }
-  .charts { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(20em, 1fr)); }
+  .charts { display: grid; gap: var(--pad); grid-template-columns: repeat(auto-fit, minmax(min(20em, 100%), 1fr)); }
   .chart canvas { width: 100%; height: 190px; display: block; }
   .chart .legend { color: var(--dim); font-size: var(--label); margin-top: 4px; }
   .chart .legend b { font-weight: 700; }
@@ -196,13 +198,13 @@
 
   /* Peloton classes, ranked by their class plans (tools/peloton_plans.py index) */
   #classes { overflow-y: auto; -webkit-user-select: text; user-select: text; padding: 3px; }  /* room for focus rings */
-  #classes .sessbar input, #classes .sessbar select { flex: 1 1 0; min-width: 12em; }  /* search and order share the row equally */
+  #classes .sessbar input, #classes .sessbar select { flex: 1 1 0; min-width: min(12em, 100%); }  /* search and order share the row equally */
   .csync { margin: 4px 0 2px; font-size: 13px; color: var(--dim, #878787); }
   .csync.warn { color: #e3b341; font-weight: 600; }
   .cfilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .cfilters select, .sessbar input, #cStack select { font: inherit; font-size: var(--label); color: var(--fg);
     background: var(--tile); border: 1px solid var(--faint); border-radius: 10px; padding: 6px 8px; }
-  .sessbar input { flex: 1; min-width: 10em; }
+  .sessbar input { flex: 1; min-width: min(10em, 100%); }
   .dd { position: relative; }
   .dd summary { list-style: none; cursor: pointer; font-size: var(--label); background: var(--tile);
     border: 1px solid var(--faint); border-radius: 10px; padding: 6px 28px 6px 10px; white-space: nowrap; }
