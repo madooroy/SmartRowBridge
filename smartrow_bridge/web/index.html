@@ -2633,24 +2633,27 @@ function sessionCard(s, rows) {
                                         colour: hzColours[k] }));
   // W'bal, when there's a W' and it was used: otherwise a flat line in place of the pace chart says nothing
   const wb = s.wbal && s.wbal.series && s.wbal.series.length && s.wbal.min_pct < WBAL_SHOW_PCT ? s.wbal : null;
-  const heights = withHr ? [270, 190, 170, 220] : [320, 240, 260];
   // A margin on the right for the zone names, the same on every chart so the time axes line up.
   const GUTTER = powerBands.length || hrBands.length ? 136 : 44;
-  let y = 316;
   const plan = ((s.workout && s.workout.steps) || []).filter((p) => p.target_w !== null && p.target_w !== undefined);
-  chart([P, y, W, heights[0]], power, C.fg, "POWER (W) \u00b7 efforts shaded" + (plan.length ? " \u00b7 plan dashed" : ""),
-        { fromZero: true, names: true, bands: powerBands, plan });
-  y += heights[0] + 16;
-  if (wb) {  // W'bal in place of pace (pace is the power chart again, in other units)
-    chart([P, y, W, heights[1]], wb.series, AVG_COLOUR, `W\u2032BAL (%) \u00b7 W\u2032 ${(wb.w_prime / 1000).toFixed(1)} kJ`,
-          { range: [0, 100, 50] });
-    const ly = y + 70 + (heights[1] - 70 - 22) * (1 - wb.min_pct / 100);
-    text(`lowest ${wb.min_pct}%`, P + W - GUTTER + 10, Math.min(ly + 6, y + heights[1] - 16), 17, AVG_COLOUR, true);
-  } else chart([P, y, W, heights[1]], pace, C.fg, "PACE (/500 m)", { minStep: 30, yFmt: paceFmt, bands: paceBands });
-  y += heights[1] + 16;
-  chart([P, y, W, heights[2]], smooth("spm"), C.fg, "STROKE RATE (spm)", { minStep: 5, showX: !withHr });
-  y += heights[2] + 16;
-  if (withHr) { chart([P, y, W, heights[3]], hrValues, hrBands.length ? C.fg : C.red, "HEART RATE (bpm)", { showX: true, bands: hrBands }); y += heights[3] + 16; }
+  // Order (Marc's): power, heart rate, stroke rate, then W'bal (or pace); the time axis on the last.
+  const panels = [];
+  panels.push([withHr ? 270 : 320, (box, showX) => chart(box, power, C.fg,
+    "POWER (W) \u00b7 efforts shaded" + (plan.length ? " \u00b7 plan dashed" : ""),
+    { fromZero: true, names: true, bands: powerBands, plan, showX })]);
+  if (withHr) panels.push([220, (box, showX) => chart(box, hrValues, hrBands.length ? C.fg : C.red, "HEART RATE (bpm)",
+    { showX, bands: hrBands })]);
+  panels.push([withHr ? 170 : 240, (box, showX) => chart(box, smooth("spm"), C.fg, "STROKE RATE (spm)", { minStep: 5, showX })]);
+  panels.push([withHr ? 190 : 260, (box, showX) => {
+    if (wb) {  // W'bal in place of pace (pace is the power chart again, in other units)
+      chart(box, wb.series, AVG_COLOUR, `W\u2032BAL (%) \u00b7 W\u2032 ${(wb.w_prime / 1000).toFixed(1)} kJ`,
+            { range: [0, 100, 50], showX });
+      const [, by, , bh] = box, ly = by + 70 + (bh - 70 - 22) * (1 - wb.min_pct / 100);
+      text(`lowest ${wb.min_pct}%`, P + W - GUTTER + 10, Math.min(ly + 6, by + bh - 16), 17, AVG_COLOUR, true);
+    } else chart(box, pace, C.fg, "PACE (/500 m)", { minStep: 30, yFmt: paceFmt, bands: paceBands, showX });
+  }]);
+  let y = 316;
+  panels.forEach(([h, draw], k) => { draw([P, y, W, h], k === panels.length - 1); y += h + 16; });
   let x = P;  // the note, in pieces (the colour words in their colours)
   for (const [t, colour, bold] of [[`${SMOOTH_S}-second averages \u00b7 I1, I2\u2026 `, C.dim, false],
                                    ["green", C.green, true], [" clean strokes, ", C.dim, false],

@@ -590,12 +590,19 @@ class FitFileTest(unittest.TestCase):
         strokes = [dict(zip(sessions.STROKE_COLUMNS, row)) for row in sessions.stroke_rows(r.coach)]
         strokes[100].update(flag_drive_s=0.81, flag_recovery_s=2.49)
         strokes[101].update(drive_s=1.0, spm=20.0)  # a SmartRow handle's stroke time: recovery = 3 s - 1 s
+        # The seat sensor: catch to finish, and the previous finish to this catch (as the stroke parts card)
+        strokes[102].update(flag_off_t=100.0)
+        strokes[103].update(catch_t=102.3, flag_on_t=102.66, legs_flat_t=103.27, flag_off_t=103.52,
+                            flag_drive_s=0.86, flag_recovery_s=2.66)
         for k, st in enumerate(strokes):
             st["distance_m"] = 9.5 * k
         with fitdecode.FitReader(io.BytesIO(fitfile.build(record, strokes))) as fr:
             records = [{x.name: x.value for x in fm.fields} for fm in fr
                        if isinstance(fm, fitdecode.FitDataMessage) and fm.name == "record"]
-        self.assertEqual((records[100]["StrokeDriveTime"], records[100]["StrokeRecoveryTime"]), (810, 2490))
+        # Pulley flag only: not the raw flag (it misses the drive's start before the handle loads) but
+        # with the coach's catch lag, 0.92 - 0.022 x 18.2 spm = 0.52 s (rhythm.drive_from_flag)
+        self.assertEqual((records[100]["StrokeDriveTime"], records[100]["StrokeRecoveryTime"]), (1330, 1970))
+        self.assertEqual((records[103]["StrokeDriveTime"], records[103]["StrokeRecoveryTime"]), (1220, 2300))
         self.assertEqual((records[101]["StrokeDriveTime"], records[101]["StrokeRecoveryTime"]), (1000, 2000))
         self.assertAlmostEqual(records[101]["cycle_length16"], 9.5, delta=0.01)  # metres per stroke, not handle travel
 

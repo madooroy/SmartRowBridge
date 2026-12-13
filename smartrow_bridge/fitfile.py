@@ -8,7 +8,8 @@ BSD). Contents:
 - one record per stroke: time, distance, speed, power, stroke rate (cadence and cadence256),
   stroke count, heart rate (when the bridge had a strap) and metres per stroke; and, as the
   Rowing Data Standard's developer fields (RECORD_FIELDS), the handle's travel (drive length),
-  drive and recovery times when known (seat sensor, or a SmartRow handle's stroke time), the
+  drive and recovery times as the coach times them (seat sensor; else a SmartRow handle's
+  stroke time or the pulley's calibrated drive flag), the
   stroke's work, its average and peak force, where the peak lands and the force curve;
 - laps: each interval the coach found, and the steady rowing between them, so the
   efforts show up as laps (intervals) in intervals.icu and Strava;
@@ -38,6 +39,7 @@ from fit_tool.profile.profile_type import (
 
 from .activity import calories, lap_strokes, laps, stroke_work_j  # noqa: E402,F401 (laps: also used by tests)
 from .coach import drive_end, peak_position  # noqa: E402
+from .rhythm import stroke_rhythm  # noqa: E402
 
 # Per-stroke rowing data as developer fields, as the Rowing Data Standard lays them out (Rowing Industry
 # Trade Association, github.com/Rowing-Industry-Trade-Association/rowing-data-standard, v1.0-RC; the work of
@@ -157,7 +159,7 @@ def build(record: dict, strokes: list[dict]) -> bytes:
             r.heart_rate = int(s["heart_rate"])
         if prev_d is not None and s["distance_m"] > prev_d:
             r.cycle_length16 = s["distance_m"] - prev_d  # metres per stroke (the handle's travel: DriveLength)
-        fields = _stroke_fields(s, with_curves)
+        fields = _stroke_fields(s, with_curves, strokes[n - 1] if n else None)
         if fields:
             r.developer_fields = fields
         b.add(r)
@@ -232,16 +234,24 @@ def build(record: dict, strokes: list[dict]) -> bytes:
     return b.build().to_bytes()
 
 
-def stroke_times(stroke: dict) -> tuple[float | None, float | None]:
-    """(drive s, recovery s) of a stroke: the seat sensor's, else a handle's drive time with the rest of
-    the stroke time as recovery; (None, None) when not known."""
-    if stroke.get("flag_drive_s") and stroke.get("flag_recovery_s"):
-        return stroke["flag_drive_s"], stroke["flag_recovery_s"]
-    if stroke.get("drive_s") and stroke.get("spm"):
-        cycle = 60.0 / stroke["spm"]
-        if 0 < stroke["drive_s"] < cycle:
-            return stroke["drive_s"], cycle - stroke["drive_s"]
-    return None, None
+# A saved stroke as a coach stroke-log row (rhythm.stroke_rhythm / phases.durations read it by position).
+ROW_KEYS = ("t", "distance_m", "power_w", "spm", "heart_rate", "length_cm", "force_n", "drive_s",
+            "flag_drive_s", "flag_recovery_s", "flag_on_t", "flag_off_t", "catch_t", "legs_flat_t", "knees_t")
+
+
+def _row(stroke: dict | None) -> tuple | None:
+    return None if stroke is None else tuple(stroke.get(k) or 0 for k in ROW_KEYS)
+
+
+def stroke_times(stroke: dict, prev: dict | None = None) -> tuple[float | None, float | None]:
+    """(drive s, recovery s) of a stroke, timed as the coach and the stroke parts card time it
+    (rhythm.stroke_rhythm): the seat sensor's (catch to finish; the recovery from the previous
+    finish to this catch) when the seat saw the stroke, else a SmartRow handle's drive time with
+    the rest of the stroke time as recovery, else the pulley's drive flag with its calibrated catch
+    lag. Not the raw flag: it comes on only once the handle is loaded, so it leaves out the start
+    of the drive (about 0.35 s at 17 spm). (None, None) when not known."""
+    got = stroke_rhythm(_row(stroke), _row(prev))
+    return (got[0], got[1]) if got else (None, None)
 
 
 def _field(num: int, name: str, base_type, scale: int, units: str, size: int, value) -> DeveloperField:
@@ -253,16 +263,16 @@ def _field(num: int, name: str, base_type, scale: int, units: str, size: int, va
     return field
 
 
-def _stroke_fields(stroke: dict, with_curves: bool) -> list[DeveloperField]:
+def _stroke_fields(stroke: dict, with_curves: bool, prev: dict | None = None) -> list[DeveloperField]:
     """The stroke's rowing detail as the standard's developer fields (RECORD_FIELDS); a value not measured
     is left out (the standard: omit, never a placeholder)."""
     values = {}
     length_mm = (stroke.get("length_cm") or 0) * 10
     if length_mm:
         values[0] = length_mm
-    drive, recovery = stroke_times(stroke)
+    drive, recovery = stroke_times(stroke, prev)
     if drive is not None:
-        values[1], values[3] = drive * 1000, recovery * 1000
+        values[1], values[3] = round(drive * 1000), round(recovery * 1000)
     if stroke.get("power_w") and stroke.get("spm"):
         values[19] = stroke["power_w"] * min(60.0 / stroke["spm"], 10.0)
     if with_curves and stroke.get("force_n"):

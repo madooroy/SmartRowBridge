@@ -652,8 +652,8 @@ itself, so the SmartRow app's own Strava link is no longer needed:
   (the session as listed on the web page's Sessions, the activity id from its intervals.icu address). Each stroke also carries its rowing detail as FIT developer fields,
   written to the [Rowing Data Standard](https://github.com/Rowing-Industry-Trade-Association/rowing-data-standard)
   (Rowing Industry Trade Association, v1.0-RC: Concept2, CrewNerd, Nielsen-Kellerman, MoveLab, Rowsandall and
-  Open Rowing Monitor): the handle's travel (`DriveLength`), drive and recovery times when timed (seat sensor
-  or a SmartRow handle), the stroke's work, average and peak force, where the peak lands and the force curve,
+  Open Rowing Monitor): the handle's travel (`DriveLength`), drive and recovery times as the coach
+  times them (seat sensor; else a SmartRow handle or the pulley's calibrated drive flag), the stroke's work, average and peak force, where the peak lands and the force curve,
   under the standard's application id, so intervals.icu and other readers that know the standard get them.
   intervals.icu shows such fields as streams to chart; it doesn't draw force curves yet, but the data is there. intervals.icu treats activities that start within a minute
   of each other, with distance and time within 1%, as the same one, and an uploaded copy takes the place of
