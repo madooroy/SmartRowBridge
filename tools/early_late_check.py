@@ -33,7 +33,7 @@ for path in sorted(DIR.glob("*.strokes.json")):
         print(f"{sid}: error {e}")
         continue
     if not el:
-        print(f"{sid}: no check (under 28 min, or too few strokes at matched power)")
+        print(f"{sid}: no check (under 28 min of rowing, or too few strokes near Easy power at either end)")
         continue
     e, l, c = el["early"], el["late"], el["change"]
     hr = "" if c["hr_pct"] is None else "%+.0f%%" % c["hr_pct"]
