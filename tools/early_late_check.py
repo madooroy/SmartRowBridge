@@ -24,7 +24,9 @@ def log_rows(strokes: list[dict]) -> list[tuple]:
 for path in sorted(DIR.glob("*.strokes.json")):
     sid = path.name.removesuffix(".strokes.json")
     try:
-        el = coach.early_late(log_rows(json.loads(path.read_text())))
+        data = json.loads(path.read_text())
+        strokes = [dict(zip(data["columns"], r)) for r in data["rows"]] if isinstance(data, dict) else data
+        el = coach.early_late(log_rows(strokes))
     except Exception as e:  # noqa: BLE001
         print(f"{sid}: error {e}")
         continue
