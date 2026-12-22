@@ -26,7 +26,9 @@ for path in sorted(DIR.glob("*.strokes.json")):
     try:
         data = json.loads(path.read_text())
         strokes = [dict(zip(data["columns"], r)) for r in data["rows"]] if isinstance(data, dict) else data
-        el = coach.early_late(log_rows(strokes))
+        summary = DIR / (sid + ".json")
+        ref = json.loads(summary.read_text()).get("steady_power_w") if summary.exists() else None
+        el = coach.early_late(log_rows(strokes), ref)
     except Exception as e:  # noqa: BLE001
         print(f"{sid}: error {e}")
         continue

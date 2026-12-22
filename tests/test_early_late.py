@@ -126,3 +126,18 @@ class ToolsCompileTest(unittest.TestCase):
         files = [str(p) for p in (root / "tools").glob("*.py")] + [str(p) for p in (root / "smartrow_bridge").rglob("*.py")]
         out = subprocess.run([py, "-m", "py_compile", *files], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
+
+
+class IntervalRowTest(unittest.TestCase):
+    def test_interval_row_compares_the_easy_rowing(self):
+        # 30 min alternating 2 min Easy (110 W) and 2 min efforts (170 W): the median falls between
+        log, t = [], 0.0
+        while t < 30 * 60:
+            hard = int(t // 120) % 2 == 1
+            log.append((t, 0, 170.0 if hard else 110.0, 22.0 if hard else 17.0, 130, 126.0,
+                        curve(600 if hard else 480), None) + (0,) * 9)
+            t += 60 / (22.0 if hard else 17.0)
+        el = coach.early_late(log, ref_power=110.0)  # the Easy rowing at each end, not the efforts
+        self.assertEqual(el["early"]["power_w"], 110.0)
+        self.assertEqual(el["verdict"], "held")
+        self.assertEqual(el["ref_power_w"], 110)

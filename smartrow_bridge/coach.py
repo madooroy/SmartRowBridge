@@ -1241,7 +1241,7 @@ class IntervalCoach:
                 if d["index"] == e["index"]:
                     d["rhythm"] = {k: v for k, v in e.items() if k != "index"}
         w_bal = steps.wbal(self.stroke_log, self.ftp, self.w_prime)
-        el = early_late(self.stroke_log)
+        el = early_late(self.stroke_log, self.steady_power())
         from . import workout as workout_mod
         workout_result = self.workout.result(self.stroke_log, self.first_time) if self.workout else None
         if hr:
@@ -1907,7 +1907,7 @@ def _rowing_s(rows: list[tuple]) -> float:
     return sum(d for d in (b[0] - a[0] for a, b in zip(rows, rows[1:])) if 0 < d < GAP_S)
 
 
-def early_late(log: list[tuple]) -> dict | None:
+def early_late(log: list[tuple], ref_power: float | None = None) -> dict | None:
     """The row's first minutes against its last, at the same power (coach stroke-log rows): push (peak
     force), stroke rate, work per stroke, stall share, heart rate per watt, finish and length, and the
     two average curves. None for rows under EARLY_LATE_MIN_S of rowing (pauses left out), with too
@@ -1917,7 +1917,10 @@ def early_late(log: list[tuple]) -> dict | None:
     if len(rows) < 2 * EARLY_LATE_MIN_N or _rowing_s(rows) < EARLY_LATE_MIN_S:
         return None
     t0, t1 = rows[0][0], rows[-1][0]
-    med = statistics.median(r[2] for r in rows)
+    # The strokes compared: those near the row's Easy power (the coach's steady power). Not the median:
+    # on an interval row half the strokes are efforts and the median falls between the two, where
+    # almost no stroke is (Marc's 21 Dec row was skipped that way).
+    med = ref_power if ref_power and ref_power > 0 else statistics.median(r[2] for r in rows)
 
     def window(a: float, b: float) -> list[tuple] | None:
         inside = [r for r in rows if a <= r[0] < b]
@@ -1958,7 +1961,7 @@ def early_late(log: list[tuple]) -> dict | None:
               if e["beats_per_w"] and l["beats_per_w"] else None,
               "finish_pct": round((l["finish"] / e["finish"] - 1) * 100, 1) if e["finish"] and l["finish"] else None,
               "length_cm": round(l["length_cm"] - e["length_cm"], 1) if e["length_cm"] and l["length_cm"] else None}
-    return judge_early_late({"early": e, "late": l, "change": change, "same_power": same,
+    return judge_early_late({"early": e, "late": l, "change": change, "same_power": same, "ref_power_w": round(med),
                              "windows_s": [EARLY_WINDOW_S[0], EARLY_WINDOW_S[1], round(t1 - late_from)]})
 
 
