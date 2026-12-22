@@ -22,7 +22,7 @@ def log_rows(strokes: list[dict]) -> list[tuple]:
 
 
 for path in sorted(DIR.glob("*.strokes.json")):
-    sid = path.name.removesuffix(".strokes.json")
+    sid = path.name[: -len(".strokes.json")]
     try:
         data = json.loads(path.read_text())
         strokes = [dict(zip(data["columns"], r)) for r in data["rows"]] if isinstance(data, dict) else data
@@ -34,6 +34,7 @@ for path in sorted(DIR.glob("*.strokes.json")):
         print(f"{sid}: no check (under 28 min, or too few strokes at matched power)")
         continue
     e, l, c = el["early"], el["late"], el["change"]
-    print(f"{sid}: {el['verdict'] or 'power not matched'} {el['faded'] or ''} push {c['push_pct']:+.0f}% "
-          f"rate {c['spm']:+.1f} stall {e['stall_pct']}->{l['stall_pct']}% "
-          f"hr/W {'' if c['hr_pct'] is None else f'{c['hr_pct']:+.0f}%'} ({e['power_w']:.0f}/{l['power_w']:.0f} W)")
+    hr = "" if c["hr_pct"] is None else "%+.0f%%" % c["hr_pct"]
+    print("%s: %s %s push %+.0f%% rate %+.1f stall %s->%s%% hr/W %s (%.0f/%.0f W)" % (
+        sid, el["verdict"] or "power not matched", el["faded"] or "", c["push_pct"], c["spm"],
+        e["stall_pct"], l["stall_pct"], hr, e["power_w"], l["power_w"]))

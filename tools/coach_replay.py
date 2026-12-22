@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from smartrow_bridge import sessions  # noqa: E402
+from smartrow_bridge import coach, sessions  # noqa: E402
 from smartrow_bridge.coach import FRESH_MAX_AGE_DAYS, GAP_S, NEW_SESSION_S, CoachSettings, IntervalCoach  # noqa: E402
 from smartrow_bridge.protocol import FORCE_SAMPLES, StrokeCurve  # noqa: E402
 
@@ -158,7 +158,15 @@ def handle_record(record: dict) -> dict:
     (web/index.html) leave the same things out for device "handle"."""
     shape = ("cut off", "stall", "finish faded", "stronger finish", "finish held", "late push", "earlier push")
     record = dict(record, device="handle")
-    record["findings"] = [f for f in record.get("findings", []) if not any(w in f.lower() for w in shape)] + [HANDLE_NOTE]
+    el = record.get("early_late")
+    old_el = coach.early_late_findings(el, len(record.get("intervals") or [])) if el else []
+    findings = [f for f in record.get("findings", []) if f not in old_el]
+    findings = [f for f in findings if not any(w in f.lower() for w in shape)]
+    if el:  # early against late without the stall or the finish, which the handle's curves can't say
+        el = coach.judge_early_late(dict(el, change=dict(el["change"], finish_pct=None)), stall=False)
+        record["early_late"] = el
+        findings += coach.early_late_findings(el, len(record.get("intervals") or []), stall=False)
+    record["findings"] = findings + [HANDLE_NOTE]
     return record
 
 

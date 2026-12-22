@@ -1278,7 +1278,7 @@ class IntervalCoach:
             "findings": workout_mod.findings(workout_result) + findings(intervals) + steps.ladder_findings(ladders)
             + easy_findings(self.easy_drift(), self._length_note())
             + rhythm.rhythm_findings(rh)
-            + length_findings(self._length_note(), self.easy_drift()) + early_late_findings(el)
+            + length_findings(self._length_note(), self.easy_drift()) + early_late_findings(el, len(intervals))
             + heart_rate_findings(hr, intervals) + steps.wbal_findings(w_bal),
         }
 
@@ -1339,7 +1339,7 @@ class IntervalCoach:
                      "transition": [c.transition_cue, c.transition_clear]},
             "easy_drift_n": EASY_DRIFT_N,
             "early_late": {"min_s": EARLY_LATE_MIN_S, "early_s": list(EARLY_WINDOW_S), "late_s": LATE_WINDOW_S,
-                           "match": EARLY_LATE_MATCH, "min_n": EARLY_LATE_MIN_N, "power_same": EARLY_LATE_POWER_SAME,
+                           "match": EARLY_LATE_MATCH, "min_n": EARLY_LATE_MIN_N, "power_same": EARLY_LATE_POWER_SAME, "cover": EARLY_LATE_COVER,
                            "push_pct": FADE_PUSH_PCT, "rate_spm": FADE_RATE_SPM, "stall_pts": FADE_STALL_PTS}, "drift_note": [DRIFT_NOTE_CM, DRIFT_NOTE_PCT],
             "rhythm": _rhythm_thresholds(),
         }
@@ -1790,6 +1790,7 @@ EARLY_LATE_MIN_N = 60  # strokes needed in each window
 EARLY_LATE_POWER_SAME = 0.05  # the two windows' mean power within 5% of each other, or no verdict
 FADE_PUSH_PCT, FADE_RATE_SPM = -8.0, 1.0  # faded: peak force down this much with the rate up this much
 FADE_STALL_PTS = 25.0  # or the stall share up this many points
+EARLY_LATE_COVER = 0.75  # a window must be at least this much rowing (not a pause)
 DRIFT_NOTE_CM, DRIFT_NOTE_PCT = 3.0, 8.0  # live_drift: Easy strokes this much shorter, or finish this much lighter
 
 
@@ -1901,80 +1902,103 @@ def heart_rate_summary(trace: list[tuple[float, int, float]], intervals: list[In
 
 
 
+def _rowing_s(rows: list[tuple]) -> float:
+    """Time spent rowing over these stroke-log rows: the gaps between strokes, leaving out pauses."""
+    return sum(d for d in (b[0] - a[0] for a, b in zip(rows, rows[1:])) if 0 < d < GAP_S)
+
+
 def early_late(log: list[tuple]) -> dict | None:
     """The row's first minutes against its last, at the same power (coach stroke-log rows): push (peak
     force), stroke rate, work per stroke, stall share, heart rate per watt, finish and length, and the
-    two average curves. None for rows under EARLY_LATE_MIN_S or with too few matched strokes."""
-    if len(log) < 2 * EARLY_LATE_MIN_N:
+    two average curves. None for rows under EARLY_LATE_MIN_S of rowing (pauses left out), with too
+    few matched strokes, or a window that is mostly a pause."""
+    rows = [r for r in log if (r[2] or 0) > 0 and (r[3] or 0) > 0 and r[6] and len(r[6]) == FORCE_SAMPLES
+            and max(r[6]) > 0]
+    if len(rows) < 2 * EARLY_LATE_MIN_N or _rowing_s(rows) < EARLY_LATE_MIN_S:
         return None
-    t0, t1 = log[0][0], log[-1][0]
-    if t1 - t0 < EARLY_LATE_MIN_S:
-        return None
-    med = statistics.median(r[2] for r in log if r[2] > 0)
+    t0, t1 = rows[0][0], rows[-1][0]
+    med = statistics.median(r[2] for r in rows)
 
-    def window(a: float, b: float) -> list[tuple]:
-        return [r for r in log if a <= r[0] < b and r[2] > 0 and r[3] > 0 and r[6] and max(r[6]) > 0
-                and abs(r[2] - med) <= EARLY_LATE_MATCH * med]
+    def window(a: float, b: float) -> list[tuple] | None:
+        inside = [r for r in rows if a <= r[0] < b]
+        if _rowing_s(inside) < EARLY_LATE_COVER * (b - a):  # mostly a pause: not these minutes of rowing
+            return None
+        return [r for r in inside if abs(r[2] - med) <= EARLY_LATE_MATCH * med]
+    late_from = max(t1 - LATE_WINDOW_S, t0 + EARLY_WINDOW_S[1])
     early = window(t0 + EARLY_WINDOW_S[0], t0 + EARLY_WINDOW_S[1])
-    late = window(max(t1 - LATE_WINDOW_S, t0 + EARLY_WINDOW_S[1]), t1 + 1)
-    if len(early) < EARLY_LATE_MIN_N or len(late) < EARLY_LATE_MIN_N:
+    late = window(late_from, t1 + 1e-6)
+    if not early or not late or len(early) < EARLY_LATE_MIN_N or len(late) < EARLY_LATE_MIN_N:
         return None
 
     def stats(w: list[tuple]) -> dict:
         hr = [(r[4], r[2]) for r in w if r[4]]
         lengths = [r[5] for r in w if r[5]]
         cut = sum(cut_off(r[6]) for r in w) * 100 / len(w) >= CUT_OFF_PCT
-        n = len(w[0][6])
+        enough_hr = len(hr) >= len(w) / 2
         return {"strokes": len(w), "power_w": round(statistics.mean(r[2] for r in w), 1),
                 "spm": round(statistics.mean(r[3] for r in w), 1),
                 "peak_n": round(statistics.mean(max(r[6]) for r in w)),
                 "work_j": round(statistics.mean(r[2] * 60 / r[3] for r in w)),
                 "stall_pct": round(sum(stall_at(r[6]) is not None for r in w) * 100 / len(w)),
-                "hr": round(statistics.mean(h for h, _ in hr)) if len(hr) >= len(w) / 2 else None,
+                "hr": round(statistics.mean(h for h, _ in hr)) if enough_hr else None,
                 "beats_per_w": round(statistics.mean(h for h, _ in hr) / statistics.mean(p for _, p in hr), 4)
-                if len(hr) >= len(w) / 2 else None,
+                if enough_hr else None,
                 "finish": None if cut else round(statistics.median(back_share(r[6]) for r in w), 4),
                 "length_cm": round(statistics.median(lengths), 1) if len(lengths) >= len(w) / 2 else None,
-                "curve": [round(statistics.mean(r[6][i] for r in w), 1) for i in range(n)]}
+                "curve": [round(statistics.mean(r[6][i] for r in w), 1) for i in range(FORCE_SAMPLES)]}
     e, l = stats(early), stats(late)
-    same = abs(l["power_w"] - e["power_w"]) <= EARLY_LATE_POWER_SAME * e["power_w"]
-    change = {"push_pct": round((l["peak_n"] / e["peak_n"] - 1) * 100, 1),
-              "spm": round(l["spm"] - e["spm"], 1),
+    power_pct = round((l["power_w"] / e["power_w"] - 1) * 100, 1)
+    same = abs(power_pct) <= EARLY_LATE_POWER_SAME * 100
+    change = {"power_pct": power_pct,
+              "push_pct": round((l["peak_n"] / e["peak_n"] - 1) * 100, 1),
+              "spm": round(l["spm"] - e["spm"], 1) + 0.0,
               "work_pct": round((l["work_j"] / e["work_j"] - 1) * 100, 1),
               "stall_pts": l["stall_pct"] - e["stall_pct"],
               "hr_pct": round((l["beats_per_w"] / e["beats_per_w"] - 1) * 100, 1)
               if e["beats_per_w"] and l["beats_per_w"] else None,
               "finish_pct": round((l["finish"] / e["finish"] - 1) * 100, 1) if e["finish"] and l["finish"] else None,
               "length_cm": round(l["length_cm"] - e["length_cm"], 1) if e["length_cm"] and l["length_cm"] else None}
+    return judge_early_late({"early": e, "late": l, "change": change, "same_power": same,
+                             "windows_s": [EARLY_WINDOW_S[0], EARLY_WINDOW_S[1], round(t1 - late_from)]})
+
+
+def judge_early_late(el: dict, stall: bool = True) -> dict:
+    """The verdict on an early_late result: "faded" (with why), "held", or None when the two ends
+    weren't at the same power. stall=False leaves the stall out (a SmartRow handle's curves)."""
+    c, same = el["change"], el["same_power"]
     faded = []
-    if same and change["push_pct"] <= FADE_PUSH_PCT and change["spm"] >= FADE_RATE_SPM:
+    if same and c["push_pct"] <= FADE_PUSH_PCT and c["spm"] >= FADE_RATE_SPM:
         faded.append("softer push, higher rate")
-    if same and change["stall_pts"] >= FADE_STALL_PTS:
+    if same and stall and c["stall_pts"] >= FADE_STALL_PTS:
         faded.append("stall grew")
-    return {"early": e, "late": l, "change": change, "same_power": same, "faded": faded,
-            "windows_s": [EARLY_WINDOW_S[0], EARLY_WINDOW_S[1], round(min(LATE_WINDOW_S, t1 - t0 - EARLY_WINDOW_S[1]))],
-            "verdict": None if not same else "faded" if faded else "held"}
+    return dict(el, faded=faded, verdict=None if not same else "faded" if faded else "held")
 
 
 def _spm(delta: float) -> str:
-    return f"{delta:+.1f}".replace("-", "\u2212")
+    return f"{delta + 0.0:+.1f}".replace("-", "\u2212").replace("\u22120.0", "\u00b10.0").replace("+0.0", "\u00b10.0")
 
 
-def early_late_findings(el: dict | None) -> list[str]:
-    """One sentence: the row's first minutes against its last, at the same power."""
-    if not el or not el.get("verdict"):
+def early_late_findings(el: dict | None, efforts: int = 0, stall: bool = True) -> list[str]:
+    """One sentence: the row's first minutes against its last, at the same power. stall=False leaves
+    the stall out (a SmartRow handle); efforts: how many efforts the row had (the last clause)."""
+    if not el:
         return []
     e, l, c = el["early"], el["late"], el["change"]
-    head = (f"Early against late, at the same power ({e['power_w']:.0f} and {l['power_w']:.0f} W): ")
+    if not el.get("verdict"):
+        return [f"Early against late: power {_pct(round(c.get('power_pct', 0)))} "
+                f"({e['power_w']:.0f} \u2192 {l['power_w']:.0f} W), so the two ends aren't compared at the same watts."]
+    head = f"Early against late, at the same power ({e['power_w']:.0f} and {l['power_w']:.0f} W): "
+    st = f"stall {e['stall_pct']}% \u2192 {l['stall_pct']}%"
     if el["verdict"] == "held":
-        return [head + f"held (push {_pct(round(c['push_pct']))}, rate {_spm(c['spm'])} spm, "
-                f"stall {e['stall_pct']}% \u2192 {l['stall_pct']}%)."]
+        return [head + f"held (push {_pct(round(c['push_pct']))}, rate {_spm(c['spm'])} spm"
+                + (f", {st})." if stall else ").")]
     parts = [f"push {_pct(round(c['push_pct']))} (peak {e['peak_n']} \u2192 {l['peak_n']} N)",
-             f"rate {e['spm']} \u2192 {l['spm']} spm", f"stall {e['stall_pct']}% \u2192 {l['stall_pct']}%"]
+             f"rate {e['spm']} \u2192 {l['spm']} spm"] + ([st] if stall else [])
     if c.get("hr_pct") is not None and abs(c["hr_pct"]) >= 5:
         parts.append(f"heart rate {_pct(round(c['hr_pct']))} per watt")
-    return [head + "faded late: " + ", ".join(parts) + ". The efforts can't show this: each is judged "
-            "against the rowing just before it, which faded too."]
+    tail = (" The efforts can't show this: each is judged against the rowing just before it, which faded too."
+            if efforts else "")
+    return [head + "faded late: " + ", ".join(parts) + "." + tail]
 
 
 def heart_rate_findings(hr: dict | None, intervals: list[dict]) -> list[str]:

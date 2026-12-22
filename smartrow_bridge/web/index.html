@@ -2419,14 +2419,14 @@ function overCard(s) {
 // Shown when it faded, or on a row with few efforts (a steady or structured row, where it's the story).
 function earlyLateCard(s) {
   const el = s.early_late;
-  if (!el || !el.verdict || !(el.verdict === "faded" || (s.intervals || []).length <= 2)) return null;
+  if (!el || !el.verdict || !el.windows_s || !(el.verdict === "faded" || (s.intervals || []).length <= 2)) return null;
   const { cv, g, text, tile } = cardCanvas();
   const P = CARD_P, e = el.early, l = el.late, c = el.change, [a, b, last] = el.windows_s;
   const f1 = (v) => Number(v).toFixed(1);
   text(`${fmtWhen(s.started_at)} · ROWING`, P, P + 26, 26, C.dim, true);
   text("Early vs late", P, P + 104, 72, C.fg, true);
   text(`minutes ${Math.round(a / 60)}–${Math.round(b / 60)} against the last ${Math.round(last / 60)} · same watts ` +
-       `(${Math.round(e.power_w)} vs ${Math.round(l.power_w)} W)`, P, P + 158, 32, C.dim);
+       `(${Math.round(e.power_w)} vs ${Math.round(l.power_w)} W)`, P, P + 158, 28, C.dim);
   const box = [P, 240, CARD_W - 2 * P, 620];
   tile(...box);
   const top = Math.max(1, ...e.curve, ...l.curve) * 1.18;
@@ -2450,7 +2450,8 @@ function earlyLateCard(s) {
     ["WORK PER STROKE", signed(Math.round(c.work_pct), "%"), `${e.work_j} → ${l.work_j} J`, false],
     ["HEART RATE", c.hr_pct == null ? "–" : signed(Math.round(c.hr_pct), "%"),
      c.hr_pct == null ? "not recorded" : `per watt · ${e.hr} → ${l.hr} bpm`, false],
-    c.finish_pct != null ? ["FINISH", signed(Math.round(c.finish_pct), "%"), "force late in the drive", false]
+    isHandle(s) ? ["FINISH", "–", "not judged on a handle", false]
+      : c.finish_pct != null ? ["FINISH", signed(Math.round(c.finish_pct), "%"), "force late in the drive", false]
       : c.length_cm != null ? ["LENGTH", signed(Math.round(c.length_cm), " cm"), `${e.length_cm} → ${l.length_cm} cm`, false]
       : ["FINISH", "–", isHandle(s) ? "not judged on a handle" : "not read: curves cut off", false]];
   tiles.forEach(([label, val, sub, flag], k) => {
@@ -2727,9 +2728,9 @@ async function openPhotos() {
   } catch (e) { /* no strokes saved: the cards draw what the summary has */ }
   // The session card needs the strokes (older sessions have none saved); the effort cards fall back
   // to the summary's mean curve.
-  const easy = rows.length ? easyCard(s, rows) : null;
+  const easy = rows.length ? easyCard(s, rows) : null, earlyLate = earlyLateCard(s);
   const cards = [...(rows.length ? [["session", sessionCard(s, rows)]] : []),
-                 ...(earlyLateCard(s) ? [["early-late", earlyLateCard(s)]] : []),
+                 ...(earlyLate ? [["early-late", earlyLate]] : []),
                  ...(s.workout && s.workout.steps && s.workout.steps.length ? [["workout", workoutCard(s)]] : []),
                  ...(easy ? [["easy", easy]] : []),
                  ...(s.intervals || []).map((i) => [`I${i.index}`, effortCard(s, i, rows, effortCardTop(s, rows))]),
