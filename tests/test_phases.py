@@ -73,6 +73,15 @@ class PhasesTest(unittest.TestCase):
         self.assertAlmostEqual(d["parked"] + d["slide"], d["recovery"], places=6)
         self.assertIsNone(phases.durations(None, rows[0])["recovery"])  # the first stroke has no recovery before it
 
+    def test_the_seats_speed_uses_the_readings_nearby(self):
+        ts = [round(i * 0.01 + (i % 3) * 0.002, 4) for i in range(300)]  # about 100 a second, unevenly
+        cms = [80 + 30 * math.cos(t * 2) for t in ts]
+        for k in range(len(ts)):
+            near = [j for j in range(len(ts)) if abs(ts[j] - ts[k]) <= phases.SPEED_S]
+            mt, mc = (sum(v[j] for j in near) / len(near) for v in (ts, cms))
+            slope = sum((ts[j] - mt) * (cms[j] - mc) for j in near) / sum((ts[j] - mt) ** 2 for j in near)
+            self.assertAlmostEqual(phases._speed(ts, cms, k), slope, places=9)
+
     def test_a_pulley_without_the_drive_flag(self):
         plan = stroke_plan(n=90)
         rows = log_rows([{**s, "on": 0.0} for s in plan], seat_readings(plan))
