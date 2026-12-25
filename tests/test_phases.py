@@ -73,6 +73,21 @@ class PhasesTest(unittest.TestCase):
         self.assertAlmostEqual(d["parked"] + d["slide"], d["recovery"], places=6)
         self.assertIsNone(phases.durations(None, rows[0])["recovery"])  # the first stroke has no recovery before it
 
+    def test_a_pulley_without_the_drive_flag(self):
+        plan = stroke_plan(n=90)
+        rows = log_rows([{**s, "on": 0.0} for s in plan], seat_readings(plan))
+        rows = [r[:8] + (0.0,) + r[9:] for r in rows]  # no flag, so no flag time either
+        d = phases.durations(rows[4], rows[5])
+        self.assertIsNone(d["load"])
+        self.assertAlmostEqual(d["drive"], 0.9 + 0.25, delta=0.07)
+        self.assertAlmostEqual(d["parked"], 1.2, delta=0.04)
+        rh = rhythm.session_rhythm(rows, [])
+        self.assertEqual(rh["easy"]["source"], "seat")
+        self.assertIn("Stroke parts (Easy): legs 0.9 s, body and arms 0.", " ".join(rhythm.rhythm_findings(rh)))
+        # a stroke missing in between, by the stroke rate: nothing is paired across the gap
+        self.assertIsNone(phases.previous_finish(rows[3], rows[5]))
+        self.assertIsNone(phases.durations(rows[3], rows[5])["recovery"])
+
     def test_arms_first_shows_as_load_before_the_catch(self):
         plan = stroke_plan(early_load=True)
         rows = log_rows(plan, seat_readings(plan))
