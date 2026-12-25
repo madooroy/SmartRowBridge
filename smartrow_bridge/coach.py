@@ -852,19 +852,18 @@ class IntervalCoach:
     def _seat_events(self, s: StrokeCurve) -> dict | None:
         """This stroke's catch and legs flat (and the knees rise before it) from the seat sensor,
         with the previous stroke's finish (phases.stroke_events); None without the sensor."""
-        if self.seat_window is None or not (s.flag_on_t and s.flag_off_t):
+        if self.seat_window is None or not s.flag_off_t:
             return None
         from . import phases
         prev = self.stroke_log[-1] if self.stroke_log else None
         # The previous finish by this stroke's own count (flag recovery); the last row's events only if
         # that row is really the previous stroke (a stroke can be missing from the log).
         own = s.flag_on_t - s.flag_recovery_s if s.flag_recovery_s else 0.0
-        row = (0, 0, 0, 0, 0, 0, (), 0, 0, s.flag_recovery_s, s.flag_on_t, s.flag_off_t)
+        row = (0, 0, 0, s.stroke_rate_spm, 0, 0, (), 0, 0, s.flag_recovery_s, s.flag_on_t, s.flag_off_t)
         prev_off = phases.previous_finish(prev, row) or 0.0
         prev_legs = prev[phases.I_LEGS] if prev_off and len(prev) > phases.I_LEGS else 0.0
         base = prev_off or own
-        start = (base if base and s.flag_on_t - base <= phases.MAX_RECOVERY_S + 2
-                 else s.flag_on_t - phases.LOOK_BACK_S) - 0.5
+        start = phases.look_from(s.flag_on_t, s.flag_off_t, base) - 0.5
         try:
             readings = self.seat_window(start, s.time)
             return phases.stroke_events(readings, s.flag_on_t, s.flag_off_t, base or None, prev_legs or None)

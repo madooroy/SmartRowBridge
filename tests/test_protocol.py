@@ -274,6 +274,21 @@ class DriveFlagTest(unittest.TestCase):
         self.assertEqual([(s.flag_drive_s, s.flag_recovery_s) for s in strokes],
                          [(0.9, 0.0), (0.8, 0.0), (0.0, 0.0)])
 
+    def test_a_pulley_without_the_flag_gives_the_finish_only(self):
+        def plain(body):
+            b = body.encode()
+            return b + f"{sum(b) & 0xFF:02X}".encode() + b"\r"
+
+        p = SmartRowParser()
+        strokes = []
+        p.on_stroke = strokes.append
+        for t in (10.0, 13.0):
+            for i, body in enumerate(("x00100,18=BFIM", "y00100NNMLJIFB", "z00100>:50,'!!", "b00100 4000120")):
+                p.feed(plain(body), now=t + 0.1 * i)
+        self.assertEqual([s.flag_on_t for s in strokes], [0.0, 0.0])
+        self.assertEqual([round(s.flag_off_t, 3) for s in strokes], [9.87, 12.87])  # FINISH_BEFORE_X_S
+        self.assertEqual([(s.flag_drive_s, s.flag_recovery_s) for s in strokes], [(0.0, 0.0)] * 2)
+
     def test_forwarded_bytes_untouched(self):
         raw = rec("c@@@@@ 90  900", True)
         before = bytes(raw)
