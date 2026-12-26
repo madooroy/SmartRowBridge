@@ -50,6 +50,11 @@ class PoseVideoTest(unittest.TestCase):
         self.assertLess(med["swing_vs_legs"], 0)  # back opens before the legs are done
         self.assertLess(med["lean_at_knees_up"], 0)  # knees rise with the body still back
         self.assertLess(med["elbow_at_knees_up"], 170)  # and the arms still bent
+        # legs done at 90% of the knee's opening (~0.68 of the drive): the back has opened
+        # 55 x (0.68 - 0.3) / 0.7 = ~30 degrees from its 20-degree catch lean by then
+        self.assertAlmostEqual(med["opened_by_legs_done"], med["catch_lean"] - med["lean_at_legs_done"], delta=0.2)
+        self.assertGreater(med["opened_by_legs_done"], 20)
+        self.assertGreater(med["elbow_at_legs_done"], 170)  # arms still straight then
 
     def test_align_with_the_pulley(self):
         t, S = self.rowing(seconds=60)

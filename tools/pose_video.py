@@ -16,6 +16,11 @@ finds the joints in each frame; from the side the camera sees best, per stroke:
   lean_at_knees_up      body angle when the knees start to rise on the recovery (the usual order:
                         arms out, body over, then knees; negative = still leaning back)
   elbow_at_knees_up     elbow angle at that moment (180 = arms straight)
+  lean_at_legs_done     body angle at the moment the legs are done (LEGS_DONE of the knee's opening):
+                        where a stall after the peak sits. Positive = still forward of vertical
+  opened_by_legs_done   how far the back has opened by then, degrees from its catch lean (0 = the
+                        back waited for the legs; the drive order wants it opening as the legs finish)
+  elbow_at_legs_done    elbow angle at that moment (below ~150 = the arms already bending)
 
 Not measured, because one side-on camera can't see it (NOT_FROM_ONE_SIDE; printed after each run
 and saved as pose_not_measured.json, so no one reads a gap as "fine"):
@@ -79,9 +84,10 @@ SWING_DEG = 5.0  # the back has started opening once 5 degrees behind its catch 
 ARMS_BENT_DEG = 150.0  # arms have started bending below this elbow angle
 KNEES_UP_DEG = 15.0  # knees have started to rise once this much below their straightest
 ALIGN_TOL_S = 0.3  # a video finish and a pulley stroke this close count as the same stroke
-FIELDS = ["clip", "t", "drive", "recovery", "catch_lean", "finish_lean", "shin", "swing_vs_legs",
-          "arms_vs_legs", "lean_at_knees_up", "elbow_at_knees_up",
-          "session_t", "power_w", "spm", "length_cm", "flag_drive_s"]
+MEASURES = ["drive", "recovery", "catch_lean", "finish_lean", "shin", "swing_vs_legs",
+            "arms_vs_legs", "lean_at_knees_up", "elbow_at_knees_up",
+            "lean_at_legs_done", "opened_by_legs_done", "elbow_at_legs_done"]
+FIELDS = ["clip", "t"] + MEASURES + ["session_t", "power_w", "spm", "length_cm", "flag_drive_s"]
 
 
 # ---------- tracking (needs mediapipe and opencv) ----------
@@ -221,6 +227,9 @@ def strokes(t: np.ndarray, S: dict[str, np.ndarray]) -> list[dict]:
                     "swing_vs_legs": round(float(t[swing] - t[legs]), 3),
                     "arms_vs_legs": round(float(t[arms] - t[legs]), 3),
                     "lean_at_knees_up": round(float(tr[up]), 1), "elbow_at_knees_up": round(float(el[up]), 1),
+                    "lean_at_legs_done": round(float(tr[legs]), 1),
+                    "opened_by_legs_done": round(float(tr[a] - tr[legs]), 1),
+                    "elbow_at_legs_done": round(float(el[legs]), 1),
                     "knees_up_t": float(t[up])})
     return out
 
@@ -404,7 +413,7 @@ def summary(rows: list[dict], by: float) -> list[dict]:
         med = lambda f: statistics.median(r[f] for r in g)  # noqa: E731
         span = g[-1]["t"] - g[0]["t"]
         row = {"from_s": round(g[0]["t"]), "strokes": len(g), "spm": round(60 * (len(g) - 1) / span, 1) if span else None}
-        for f in FIELDS[2:11]:
+        for f in MEASURES:
             row[f] = round(med(f), 2)
         powers = [r["power_w"] for r in g if r.get("power_w")]
         row["power_w"] = round(statistics.median(powers)) if powers else None
@@ -432,12 +441,13 @@ def print_not_measured() -> None:
 def print_summary(label: str, table: list[dict]) -> None:
     print(f"\n{label}")
     head = (f"{'from':>6} {'n':>3} {'spm':>5} {'W':>4} {'drive':>6} {'recov':>6} {'catch':>6} {'layback':>8} "
-            f"{'back opens':>11} {'arms bend':>10} {'body@knees':>11} {'elbow@knees':>12}")
+            f"{'back opens':>11} {'arms bend':>10} {'body@legs':>10} {'body@knees':>11} {'elbow@knees':>12}")
     print(head)
     for r in table:
         print(f"{r['from_s']:>5}s {r['strokes']:>3} {r['spm'] or 0:>5.1f} {r['power_w'] or '':>4} "
               f"{r['drive']:>6.2f} {r['recovery']:>6.2f} {r['catch_lean']:>5.0f}° {r['finish_lean']:>7.0f}° "
-              f"{r['swing_vs_legs']:>+10.2f}s {r['arms_vs_legs']:>+9.2f}s {r['lean_at_knees_up']:>10.0f}° "
+              f"{r['swing_vs_legs']:>+10.2f}s {r['arms_vs_legs']:>+9.2f}s {r['lean_at_legs_done']:>9.0f}° "
+              f"{r['lean_at_knees_up']:>10.0f}° "
               f"{r['elbow_at_knees_up']:>11.0f}°")
 
 
