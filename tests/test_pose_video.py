@@ -56,6 +56,47 @@ class PoseVideoTest(unittest.TestCase):
         self.assertGreater(med["opened_by_legs_done"], 20)
         self.assertGreater(med["elbow_at_legs_done"], 170)  # arms still straight then
 
+    def test_sequence_measures(self):
+        t, S = self.rowing()
+        # hips follow the seat: the legs give 200 of the hands' 400 px over the first 75 % of the drive
+        knee_frac = np.clip((S["knee"] - 55) / 110, 0, 1)
+        S["hips"] = 600 - 200 * knee_frac
+        S["shoulders"] = S["hips"] + 100 * np.sin(np.radians(S["trunk"]))
+        rows = self.pv.strokes(t, S)
+        med = self.pv.summary(rows, 1e9)[0]
+        # legs done at 90 % of the knee's opening, ~0.675 of the drive: hands 400 x 0.675 = 270 px (68 %),
+        # hips 200 x 0.9 = 180 px (45 % of the hands' travel)
+        self.assertAlmostEqual(med["hands_at_legs_done"], 68, delta=4)
+        self.assertAlmostEqual(med["hips_at_legs_done"], 45, delta=3)
+        # first 20 % of the drive: hands 80 px, hips 200 x 0.2 / 0.75 = 53 px
+        self.assertAlmostEqual(med["style_pct"], 67, delta=6)
+        self.assertLess(abs(med["finish_factor_ms"]), 60)
+        self.assertLess(abs(med["catch_factor_ms"]), 60)
+        self.assertTrue(all("legs_t" in r for r in rows))
+
+    def test_sequence_measures_without_hips(self):
+        t, S = self.rowing()
+        rows = self.pv.strokes(t, S)
+        self.assertTrue(rows)
+        self.assertIsNone(rows[0]["style_pct"])
+        self.assertIsNotNone(rows[0]["hands_at_legs_done"])
+        self.pv.print_summary("x", self.pv.summary(rows, 1e9))  # missing measures print as "-"
+
+    def test_trace_file(self):
+        t, S = self.rowing(seconds=6)
+        S["hips"], S["shoulders"] = S["hands"] * 0, S["hands"] * 0
+        path = Path(tempfile.mkdtemp()) / "pose_trace-x.csv"
+        self.pv.write_trace(path, t, S)
+        lines = path.read_text().splitlines()
+        self.assertEqual(lines[0], ",".join(self.pv.TRACE_FIELDS))
+        self.assertEqual(len(lines), len(t) + 1)
+
+    def test_turn_time_between_frames(self):
+        t = np.arange(0, 1, 0.1)
+        x = -(t - 0.43) ** 2
+        self.assertAlmostEqual(self.pv.turn_time(t, x, 4, 0, 9, top=True), 0.43, delta=0.01)
+        self.assertIsNone(self.pv.turn_time(t, t, 4, 0, 9, top=True))  # at the window's edge
+
     def test_align_with_the_pulley(self):
         t, S = self.rowing(seconds=60)
         rows = self.pv.strokes(t, S)

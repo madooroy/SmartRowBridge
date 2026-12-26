@@ -21,6 +21,18 @@ finds the joints in each frame; from the side the camera sees best, per stroke:
   opened_by_legs_done   how far the back has opened by then, degrees from its catch lean (0 = the
                         back waited for the legs; the drive order wants it opening as the legs finish)
   elbow_at_legs_done    elbow angle at that moment (below ~150 = the arms already bending)
+  hands_at_legs_done    how much of the hands' travel was done by then, % (with the legs alone the
+                        hands move only as far as the hips: compare hips_at_legs_done)
+  hips_at_legs_done     the hips' (seat's) travel by then, as % of the hands' travel
+  style_pct             BioRow's rowing style factor from the video: hip travel as % of hand travel over
+                        the first 20 % of the drive's time (BioRow: ~90 % ideal, below ~80 % = grabbing or
+                        opening the back early, above 100 % = the legs moving off too fast)
+  catch_factor_ms       when the hips turn at the catch against the hands (BioRow's catch factor; ms,
+                        negative = the seat moves first; BioRow: ~-25 ideal, below -50 = shoving the seat)
+  finish_factor_ms      when the shoulders turn at the finish against the hands (BioRow's finish factor;
+                        ms; BioRow: ~-50 ideal, positive = throwing the body back after the finish)
+                        These two are timed to a fraction of a frame by fitting a curve through the turn;
+                        at 30 tracked frames a second (33 ms apart), read them as rough.
 
 Not measured, because one side-on camera can't see it (NOT_FROM_ONE_SIDE; printed after each run
 and saved as pose_not_measured.json, so no one reads a gap as "fine"):
@@ -46,7 +58,11 @@ from storage.googleapis.com on first use into ~/.cache/smartrow-bridge/.
 Usage:
     python3 tools/pose_video.py VIDEO [VIDEO ...] [--strokes SESSION.strokes.json]
                                 [--seat SESSION.seat.csv] [--step 2] [--from S --to S] [--out DIR] [--by 60]
+                                [--trace]
 Output: a summary per minute (or --by seconds) for each clip, and per-stroke CSV and JSON in --out.
+With --trace, also pose_trace-<clip>.csv in --out: every tracked frame's time and the hands', hips' and
+shoulders' positions (px, toward the feet = larger) and the trunk, knee and elbow angles, for
+tools/sequence_check.py --fit (it checks the seat-and-pulley estimate of the handle against the video).
 
 Pictures (with --out, unless --no-pictures): pose-moments-<clip>.jpg, three typical strokes (early,
 middle and late in the clip; with --strokes, from strokes near the session's usual power, so not
@@ -86,8 +102,12 @@ KNEES_UP_DEG = 15.0  # knees have started to rise once this much below their str
 ALIGN_TOL_S = 0.3  # a video finish and a pulley stroke this close count as the same stroke
 MEASURES = ["drive", "recovery", "catch_lean", "finish_lean", "shin", "swing_vs_legs",
             "arms_vs_legs", "lean_at_knees_up", "elbow_at_knees_up",
-            "lean_at_legs_done", "opened_by_legs_done", "elbow_at_legs_done"]
-FIELDS = ["clip", "t"] + MEASURES + ["session_t", "power_w", "spm", "length_cm", "flag_drive_s"]
+            "lean_at_legs_done", "opened_by_legs_done", "elbow_at_legs_done",
+            "hands_at_legs_done", "hips_at_legs_done", "style_pct", "catch_factor_ms", "finish_factor_ms"]
+STYLE_SHARE = 0.20  # BioRow's rowing style factor: the first 20 % of the drive
+TURN_WINDOW_S = 0.5  # the hips' or shoulders' turn is looked for this far either side of the hands'
+TRACE_FIELDS = ["t", "hands", "hips", "shoulders", "trunk", "knee", "elbow"]
+FIELDS = ["clip", "t"] + MEASURES + ["legs_t", "session_t", "power_w", "spm", "length_cm", "flag_drive_s"]
 
 
 # ---------- tracking (needs mediapipe and opencv) ----------
@@ -182,7 +202,29 @@ def signals(marks: np.ndarray) -> dict[str, np.ndarray]:
     J = {k: flip(v) for k, v in J.items()}
     return {"trunk": from_vertical(J["hp"], J["sh"]), "knee": joint_angle(J["hp"], J["kn"], J["an"]),
             "elbow": joint_angle(J["sh"], J["el"], J["wr"]), "shin": from_vertical(J["an"], J["kn"]),
-            "hands": J["wr"][0]}
+            "hands": J["wr"][0], "hips": J["hp"][0], "shoulders": J["sh"][0]}
+
+
+def turn_time(t: np.ndarray, x: np.ndarray, i: int, lo: int, hi: int, top: bool) -> float | None:
+    """When x turns (its highest point if top, else its lowest) within frames lo..hi, to a fraction
+    of a frame: a parabola through the extreme frame and its neighbours. None at the window's edge."""
+    lo, hi = max(lo, 0), min(hi, len(x) - 1)
+    if hi - lo < 2:
+        return None
+    seg = x[lo:hi + 1]
+    k = lo + int(np.argmax(seg) if top else np.argmin(seg))
+    if k <= lo or k >= hi:
+        return None
+    y0, y1, y2 = float(x[k - 1]), float(x[k]), float(x[k + 1])
+    den = y0 - 2 * y1 + y2
+    frac = 0.5 * (y0 - y2) / den if den else 0.0
+    frac = max(-1.0, min(1.0, frac))
+    step = float(t[k + 1] - t[k]) if frac > 0 else float(t[k] - t[k - 1])
+    return float(t[k]) + frac * step
+
+
+def _pct(part: float, whole: float) -> float | None:
+    return round(100 * part / whole, 1) if whole > 0 else None
 
 
 def peaks(x: np.ndarray, min_gap: int, prominence: float) -> list[int]:
@@ -220,7 +262,8 @@ def strokes(t: np.ndarray, S: dict[str, np.ndarray]) -> list[dict]:
         arms = a + int(np.argmax(bent)) if bent.any() else fin
         rising = kn[fin:b] < kmax - KNEES_UP_DEG
         up = fin + int(np.argmax(rising)) if rising.any() else b
-        out.append({"t": round(float(t[a]), 3), "finish_t": float(t[fin]),
+        seq = sequence_measures(t, S, a, legs, fin, dt)
+        out.append({**seq, "t": round(float(t[a]), 3), "finish_t": float(t[fin]),
                     "drive": round(float(t[fin] - t[a]), 3), "recovery": round(float(t[b] - t[fin]), 3),
                     "catch_lean": round(float(tr[a]), 1), "finish_lean": round(float(tr[fin]), 1),
                     "shin": round(float(S["shin"][a]), 1),
@@ -231,6 +274,36 @@ def strokes(t: np.ndarray, S: dict[str, np.ndarray]) -> list[dict]:
                     "opened_by_legs_done": round(float(tr[a] - tr[legs]), 1),
                     "elbow_at_legs_done": round(float(el[legs]), 1),
                     "knees_up_t": float(t[up])})
+    return out
+
+
+def sequence_measures(t: np.ndarray, S: dict[str, np.ndarray], a: int, legs: int, fin: int, dt: float) -> dict:
+    """hands_at_legs_done ... finish_factor_ms (see the top) for one stroke: catch a, legs done,
+    finish fin (frame numbers). Each None where the signals don't allow it (no hips or shoulders)."""
+    hands, hips, sh = S["hands"], S.get("hips"), S.get("shoulders")
+    out = {"hands_at_legs_done": None, "hips_at_legs_done": None, "style_pct": None,
+           "catch_factor_ms": None, "finish_factor_ms": None, "legs_t": float(t[legs])}
+    travel = float(hands[a] - hands[fin])
+    if travel <= 0:
+        return out
+    out["hands_at_legs_done"] = _pct(float(hands[a] - hands[legs]), travel)
+    win = max(2, int(TURN_WINDOW_S / dt))
+    t_hand_catch = turn_time(t, hands, a, a - win, a + win, top=True)
+    t_hand_fin = turn_time(t, hands, fin, fin - win, fin + win, top=False)
+    if hips is not None:
+        out["hips_at_legs_done"] = _pct(float(hips[a] - hips[legs]), travel)
+        t20 = t[a] + STYLE_SHARE * (t[fin] - t[a])
+        k20 = a + int(np.argmin(np.abs(t[a:fin + 1] - t20)))
+        moved = float(hands[a] - hands[k20])
+        if moved >= 0.02 * travel:  # the hands have hardly moved yet: no ratio
+            out["style_pct"] = _pct(float(hips[a] - hips[k20]), moved)
+        t_hip = turn_time(t, hips, a, a - win, a + win, top=True)
+        if t_hip is not None and t_hand_catch is not None:
+            out["catch_factor_ms"] = round(1000 * (t_hip - t_hand_catch))
+    if sh is not None:
+        t_sh = turn_time(t, sh, fin, fin - win, fin + win, top=False)
+        if t_sh is not None and t_hand_fin is not None:
+            out["finish_factor_ms"] = round(1000 * (t_sh - t_hand_fin))
     return out
 
 
@@ -410,11 +483,14 @@ def summary(rows: list[dict], by: float) -> list[dict]:
     for k, g in sorted(groups.items()):
         if len(g) < 4:
             continue
-        med = lambda f: statistics.median(r[f] for r in g)  # noqa: E731
+        def med(f: str):
+            v = [r[f] for r in g if r.get(f) is not None]
+            return statistics.median(v) if v else None
         span = g[-1]["t"] - g[0]["t"]
         row = {"from_s": round(g[0]["t"]), "strokes": len(g), "spm": round(60 * (len(g) - 1) / span, 1) if span else None}
         for f in MEASURES:
-            row[f] = round(med(f), 2)
+            m = med(f)
+            row[f] = round(m, 2) if m is not None else None
         powers = [r["power_w"] for r in g if r.get("power_w")]
         row["power_w"] = round(statistics.median(powers)) if powers else None
         out.append(row)
@@ -441,14 +517,21 @@ def print_not_measured() -> None:
 def print_summary(label: str, table: list[dict]) -> None:
     print(f"\n{label}")
     head = (f"{'from':>6} {'n':>3} {'spm':>5} {'W':>4} {'drive':>6} {'recov':>6} {'catch':>6} {'layback':>8} "
-            f"{'back opens':>11} {'arms bend':>10} {'body@legs':>10} {'body@knees':>11} {'elbow@knees':>12}")
+            f"{'back opens':>11} {'arms bend':>10} {'body@legs':>10} {'body@knees':>11} {'elbow@knees':>12} "
+            f"{'hands@legs':>11} {'hips@legs':>10} {'style':>6}")
     print(head)
     for r in table:
         print(f"{r['from_s']:>5}s {r['strokes']:>3} {r['spm'] or 0:>5.1f} {r['power_w'] or '':>4} "
               f"{r['drive']:>6.2f} {r['recovery']:>6.2f} {r['catch_lean']:>5.0f}° {r['finish_lean']:>7.0f}° "
               f"{r['swing_vs_legs']:>+10.2f}s {r['arms_vs_legs']:>+9.2f}s {r['lean_at_legs_done']:>9.0f}° "
               f"{r['lean_at_knees_up']:>10.0f}° "
-              f"{r['elbow_at_knees_up']:>11.0f}°")
+              f"{r['elbow_at_knees_up']:>11.0f}° "
+              f"{_num(r.get('hands_at_legs_done'), '%'):>11} {_num(r.get('hips_at_legs_done'), '%'):>10} "
+              f"{_num(r.get('style_pct'), '%'):>6}")
+
+
+def _num(v, unit: str = "") -> str:
+    return "-" if v is None else f"{v:.0f}{unit}"
 
 
 def run(args, model: str, tick) -> list[dict]:
@@ -460,9 +543,12 @@ def run(args, model: str, tick) -> list[dict]:
         if len(t) < 30:
             print(f"\n{label}: no rower found in enough frames (is the whole body in shot?)")
             continue
-        rows = strokes(t, signals(marks))
+        sig = signals(marks)
+        rows = strokes(t, sig)
         for r in rows:
             r["clip"] = label
+        if args.out and getattr(args, "trace", False):
+            write_trace(Path(args.out) / f"pose_trace-{Path(video).stem}.csv", t, sig)
         if args.strokes:
             print(attach(rows, args.strokes, label))
         if args.out and not args.no_pictures:
@@ -479,6 +565,16 @@ def run(args, model: str, tick) -> list[dict]:
     return everything
 
 
+def write_trace(path: Path, t: np.ndarray, sig: dict[str, np.ndarray]) -> None:
+    """Every tracked frame: time and TRACE_FIELDS (see --trace)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(TRACE_FIELDS)
+        for i in range(len(t)):
+            w.writerow([f"{t[i]:.4f}"] + [f"{float(sig[k][i]):.2f}" for k in TRACE_FIELDS[1:]])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("videos", nargs="+")
@@ -491,6 +587,8 @@ def main() -> None:
     ap.add_argument("--out", help="folder for per-stroke CSV and JSON (and the pictures)")
     ap.add_argument("--seat", help="the session's .seat.csv (lidar), to show the seat position on the pictures")
     ap.add_argument("--no-pictures", action="store_true", help="skip the pose-moments pictures")
+    ap.add_argument("--trace", action="store_true",
+                    help="also save every frame's positions and angles (pose_trace-<clip>.csv in --out)")
     ap.add_argument("--battery-min", type=int, default=50,
                     help="on battery, Best performance only at or above this %% (default 50); below: Balanced")
     ap.add_argument("--no-power-guard", action="store_true",
@@ -503,6 +601,8 @@ def main() -> None:
         ap.error(f"no seat file {args.seat}")
     if args.seat and not args.strokes:
         ap.error("--seat needs --strokes (the seat is lined up through the session)")
+    if args.trace and not args.out:
+        ap.error("--trace needs --out (the folder the trace goes in)")
 
     model = model_path(args.model)
     from power_guard import PowerGuard
