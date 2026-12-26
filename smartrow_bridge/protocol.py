@@ -129,6 +129,10 @@ FORCE_SAMPLES = 24
 # rhythm.py for the drive time). Records come every 0.09-0.12 s, the resolution of each edge.
 FLAG_BYTE = 3
 FLAG_BIT = 0x10
+# A pulley that sends plain digits has no flag, but its force curve still says when the drive ended:
+# the first record, 'x', comes this long after the hands stop (a motion sensor on the handle, 187
+# strokes in two rows on 23 Dec 2026, spread 0.03 s). When the handle takes load stays unknown.
+FINISH_BEFORE_X_S = 0.13
 FLAG_PAIR_S = 3.0  # a drive that ended longer ago than this before the stroke's 'b' record isn't its drive
 FLAG_GAP_S = 6.0  # flag off for longer than this is a pause, not a recovery
 EDGE_GAP_S = 0.5  # a record further back than this doesn't bracket a flag change (no "record before")
@@ -174,6 +178,7 @@ class StrokeCurve:
     # film (the finish within 0.02 s, 4 Nov 2026). The change itself lies between the record before
     # (flag_on_prev_t / flag_off_prev_t, records every 0.09-0.12 s) and that one; both are kept so a
     # filmed row can settle which is closer. 0 = none.
+    # A pulley without the flag has flag_off_t only, from its force curve (FINISH_BEFORE_X_S).
     flag_on_t: float = 0.0
     flag_off_t: float = 0.0
     flag_on_prev_t: float = 0.0
@@ -221,6 +226,7 @@ class SmartRowParser:
         # not yet used
         self._last_record: float | None = None  # when the previous record with the flag bit arrived
         self._flag_on_prev = 0.0
+        self._finish_t = 0.0  # the end of the drive, from a pulley without the flag; 0 = none
 
     def feed(self, packet: bytes, now: float | None = None) -> bool:
         """Consume one notification. Returns True if metrics changed."""
@@ -276,6 +282,7 @@ class SmartRowParser:
                 m.stopped = True
         elif kind == "x":
             self._curve_parts = [decode_force(p[6:14])]  # a repeated 'x' starts over
+            self._finish_t = now - FINISH_BEFORE_X_S if flag is None else 0.0
         elif kind in "yz" and len(self._curve_parts) == "xyz".index(kind):
             self._curve_parts.append(decode_force(p[6:14]))
             if kind == "z":
@@ -313,12 +320,15 @@ class SmartRowParser:
 
     def _emit_stroke(self, curve: list[int], work_j: float, now: float) -> None:
         drive, self._drive = self._drive, None  # each flag run belongs to one stroke at most
+        finish, self._finish_t = self._finish_t, 0.0
         if self.on_stroke is None or not any(curve):
             return
         flag_drive = flag_recovery = flag_on = flag_off = on_prev = off_prev = 0.0
         if drive is not None and now - drive[2] <= FLAG_PAIR_S:
             flag_drive, flag_recovery = round(drive[0], 3), round(drive[1], 3)
             flag_on, flag_off, on_prev, off_prev = drive[3], drive[2], drive[4], drive[5]
+        elif finish and now - finish <= FLAG_PAIR_S:
+            flag_off = finish
         m = self.metrics
         stroke = StrokeCurve(time=now, force_n=curve, power_w=m.power_w, stroke_rate_spm=m.stroke_rate_spm,
                              stroke_length_cm=m.stroke_length_cm, work_j=work_j, stroke_count=m.stroke_count,

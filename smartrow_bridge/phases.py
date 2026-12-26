@@ -19,6 +19,9 @@ the seat moves: arms or back first), legs (catch to legs flat), body and arms (l
 finish). Recovery = finish to the next catch, in two parts: parked (finish to knees rise: hands
 away and body over happen here) and the slide (knees rise to the catch).
 
+A pulley without the drive flag (plain digits, protocol.FINISH_BEFORE_X_S) gives the finish only;
+the load is then not known and left out, the rest is the same.
+
 A stroke is worked out when its stroke record arrives (about 0.4 s after the finish), from the seat
 readings since the previous finish; the recovery before it and the previous stroke's knees rise
 come with it. Each stroke-log row keeps its own catch and legs-flat times and the knees rise of
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from bisect import bisect_left
 from typing import Sequence
 
 SMOOTH = 5  # readings averaged (about 0.05 s): the lidar reads whole centimetres
@@ -40,6 +44,8 @@ STILL_CMS = 6.0  # cm/s: slower than this the seat is still; a start is never pl
 MAX_BACK_S = 0.4  # ... at most this far from where it reached V_LO
 REST_BAND_CM = 1.5  # where the seat rests: the median of the readings within this of its extreme
 MIN_TRAVEL_CM = 15.0  # less seat travel than this (arms-only drills, a pause): no phases
+DRIVE_AT_MOST_S = 2.0  # without the load: the drive began at most this long before the finish
+MISSED = 0.4  # finish to finish this much off the stroke rate: a stroke is missing in between
 LOOK_BACK_S = 3.0  # without a previous finish, the catch is looked for this far before the load
 AFTER_OFF_S = 0.35  # legs flat is looked for up to this long after the finish
 MAX_RECOVERY_S = 6.0  # a longer gap from one finish to the next catch is a pause, not a recovery
@@ -84,8 +90,13 @@ def _rest(cms: list[float], lo: int, hi: int, top: bool) -> float:
 
 
 def _speed(ts: list[float], cms: list[float], k: int) -> float:
-    """cm/s at reading k: the slope of a line through the readings within SPEED_S of it."""
-    idx = [j for j in range(len(ts)) if abs(ts[j] - ts[k]) <= SPEED_S]
+    """cm/s at reading k: the slope of a line through the readings within SPEED_S of it (ts rises)."""
+    idx = []  # only the neighbours: going through the whole stroke for each reading adds up on a Pi
+    for j in range(bisect_left(ts, ts[k] - 2 * SPEED_S), len(ts)):
+        if ts[j] - ts[k] > SPEED_S:
+            break
+        if ts[k] - ts[j] <= SPEED_S:
+            idx.append(j)
     if len(idx) < 3:
         return 0.0
     mt = sum(ts[j] for j in idx) / len(idx)
@@ -150,6 +161,13 @@ def _from_crossing(ts: list[float], cms: list[float], k: int, level: float, leav
     return max(t_cross, min(t0, edge + MAX_BACK_S, ceiling))
 
 
+def look_from(flag_on: float, flag_off: float, prev_off: float | None) -> float:
+    """From when this stroke's recovery and catch are looked for: the previous finish, or else a
+    while before the load (or before the drive can have begun, when the load isn't known)."""
+    load = flag_on or flag_off - DRIVE_AT_MOST_S
+    return prev_off if prev_off and 0 < load - prev_off <= MAX_RECOVERY_S + 2 else load - LOOK_BACK_S
+
+
 def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_off: float,
                   prev_off: float | None, prev_legs: float | None) -> dict | None:
     """{"catch", "legs", "knees_before"} for one stroke (clock times), or None.
@@ -159,9 +177,9 @@ def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_
     moment is timed from where the seat crosses CROSS_CM from rest (_from_crossing), not from where
     it first differs by a reading: the lidar flickers by a centimetre at rest, and the seat creeps
     a little while parked and during the body swing."""
-    if not flag_on or not flag_off or flag_off <= flag_on:
+    if not flag_off or flag_off <= flag_on:  # flag_on 0: the load isn't known, the finish is
         return None
-    start = prev_off if prev_off and 0 < flag_on - prev_off <= MAX_RECOVERY_S + 2 else flag_on - LOOK_BACK_S
+    start = look_from(flag_on, flag_off, prev_off)
     w = _window(readings, start, flag_off + AFTER_OFF_S)
     if w is None:
         return None
@@ -210,7 +228,12 @@ def previous_finish(prev: Sequence | None, row: Sequence) -> float | None:
         return None
     if on and rec:
         return off if abs((on - rec) - off) <= SAME_FINISH_S else None
-    return off if on and 0 < on - off <= MAX_RECOVERY_S else None
+    if not on:  # no load, so no count of its own: the stroke rate tells whether one is missing
+        own, spm = _get(row, I_FLAG_OFF), _get(row, I_SPM)
+        if not own or not 0 < own - off <= MAX_RECOVERY_S + DRIVE_AT_MOST_S:
+            return None
+        return off if not spm or abs((own - off) * spm / 60.0 - 1) <= MISSED else None
+    return off if 0 < on - off <= MAX_RECOVERY_S else None
 
 
 def _get(row: Sequence, i: int) -> float | None:
@@ -221,9 +244,9 @@ def durations(prev: Sequence | None, row: Sequence) -> dict | None:
     """Seconds of each part of this stroke (and of the recovery before it) from two stroke-log rows,
     or None when this stroke has no seat-timed catch. Recovery parts are None after a pause."""
     on, off, catch, legs = (_get(row, i) for i in (I_FLAG_ON, I_FLAG_OFF, I_CATCH, I_LEGS))
-    if not (on and off and catch and legs):
+    if not (off and catch and legs):
         return None
-    out = {"load": on - catch, "legs": legs - catch, "body": off - legs, "drive": off - catch,
+    out = {"load": on - catch if on else None, "legs": legs - catch, "body": off - legs, "drive": off - catch,
            "recovery": None, "parked": None, "slide": None}
     prev_off = previous_finish(prev, row)
     if prev_off and 0 < catch - prev_off <= MAX_RECOVERY_S:
