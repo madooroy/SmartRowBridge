@@ -85,6 +85,12 @@ class Bridge:
             self.seat_writer = SeatWriter(cfg.session_dir, self.seat)
             if self.coach is not None:
                 self.coach.seat_window = self._seat_window
+        # Raw pulley records (records.py): only with sessions saved, beside the strokes; passive.
+        self.records = self.record_writer = None
+        if self.recorder is not None and cfg.record_log:
+            from .records import RecordLog, RecordWriter
+            self.records = RecordLog()
+            self.record_writer = RecordWriter(cfg.session_dir, self.records)
         # Planned workouts (workout.py): a FIT workout file in this folder is followed from the next stroke.
         self.workouts = None
         if self.coach is not None and cfg.workout_dir.lower() not in ("off", "0", "no"):
@@ -145,6 +151,11 @@ class Bridge:
         if uuid != protocol.NOTIFY_CHAR_UUID:
             return
         self._pulley_packets += 1
+        if self.records is not None:
+            try:
+                self.records.add(data)  # a copy, timed on arrival
+            except Exception:  # noqa: BLE001 - the record log must never get in the way
+                log.exception("Pulley record log failed")
         if self._sniff is not None:
             self._sniff.write(f"{data.hex(' ')}  {data!r}\n")
             self._sniff.flush()
@@ -359,6 +370,11 @@ class Bridge:
                     self.seat_writer.update(self.recorder.current())
                 except Exception:  # noqa: BLE001 - nor the seat readings
                     log.exception("Saving seat readings failed")
+            if self.record_writer is not None:
+                try:
+                    self.record_writer.update(self.recorder.current())
+                except Exception:  # noqa: BLE001 - nor the pulley records
+                    log.exception("Saving pulley records failed")
             if self.workouts is not None:
                 try:
                     self.workouts.tick(self.coach, time.monotonic())
@@ -444,6 +460,11 @@ class Bridge:
                         self.seat_writer.update(self.recorder.current())  # the last second of readings
                     except Exception:  # noqa: BLE001
                         log.exception("Saving seat readings failed")
+                if self.record_writer is not None:
+                    try:
+                        self.record_writer.update(self.recorder.current())  # and of records
+                    except Exception:  # noqa: BLE001
+                        log.exception("Saving pulley records failed")
 
     async def _run(self) -> None:
         # Bumble is only needed once the pulley is connected, so load it in a thread

@@ -41,6 +41,7 @@ class Config:
     heart_rate_sensor: bool
     heart_rate_sensor_name: str
     seat_sensor: str
+    record_log: bool
     workout_dir: str
     intervals_key_file: str
     intervals_upload: str
@@ -139,6 +140,10 @@ def parse(argv: list[str] | None = None) -> Config:
                    help="seat sensor (TF-Luna lidar on a USB serial adapter): auto (any USB serial device "
                         "sending TF-Luna readings), off, or a port such as /dev/ttyUSB0; saved per session "
                         "as <id>.seat.csv")
+    p.add_argument("--record-log", dest="record_log", action="store_true",
+                   default=_env("SRB_RECORD_LOG", "1") in ("1", "true", "yes"),
+                   help="save every raw pulley record of a session as <id>.records.csv (default on; passive)")
+    p.add_argument("--no-record-log", dest="record_log", action="store_false")
     p.add_argument("--workout-dir", default=_env("SRB_WORKOUT_DIR", "/var/lib/smartrow-bridge/workouts"),
                    help="planned workouts: a FIT workout file put here (e.g. from intervals.icu) is followed from "
                         "the next stroke, on the screen and web page; 'off' to disable (needs the coach)")

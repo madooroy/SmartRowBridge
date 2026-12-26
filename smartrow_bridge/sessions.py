@@ -12,7 +12,8 @@ pulley's own totals to <directory>/<id>.json:
 The id is the session's start time, e.g. 2026-10-27T0702. Beside it, <id>.strokes.json
 holds every stroke (time, distance, power, rate, heart rate, length), from which the
 session's activity file is made for uploads (fitfile.py). With the optional seat sensor,
-<id>.seat.csv holds the seat's position about 100 times a second (seat.py). Only the newest
+<id>.seat.csv holds the seat's position about 100 times a second (seat.py), and <id>.records.csv
+every raw record from the pulley (records.py). Only the newest
 KEEP sessions are kept. The files are world-readable, so the web page (a separate, unprivileged
 service) can read them; nothing else about the bridge depends on them.
 
@@ -290,6 +291,7 @@ def save(directory: Path | str, record: dict, strokes: list[list] | None = None)
         old.unlink(missing_ok=True)
         (directory / f"{old.stem}.strokes.json").unlink(missing_ok=True)
         (directory / f"{old.stem}.seat.csv").unlink(missing_ok=True)
+        (directory / f"{old.stem}.records.csv").unlink(missing_ok=True)
     return path
 
 
@@ -297,7 +299,7 @@ def delete(directory: str, session: str) -> None:
     """Remove a saved session and its strokes."""
     if not ID_PATTERN.match(session):
         return
-    for name in (f"{session}.json", f"{session}.strokes.json", f"{session}.seat.csv"):
+    for name in (f"{session}.json", f"{session}.strokes.json", f"{session}.seat.csv", f"{session}.records.csv"):
         (Path(directory) / name).unlink(missing_ok=True)
 
 

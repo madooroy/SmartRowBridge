@@ -265,6 +265,7 @@ Common problems:
 | `tools/coach_replay.py` | Runs SmartRow app CSV exports through the coach (and can save their summaries) |
 | `tools/pose_video.py` | Form from a side-on video: body angles and timing for every stroke (MediaPipe pose tracking; for a laptop, not the Pi; `pip install -r requirements-video.txt`). `--strokes SESSION.strokes.json` lines the clip up with the session automatically. Aims for the angles and ratio, with their sources: [docs/form-targets.md](docs/form-targets.md). With `--out`, it also draws `pose-moments-<clip>.jpg`: three typical strokes at the catch, the finish and the knees starting to rise, with the skeleton and angles; add `--seat SESSION.seat.csv` for the lidar's seat position (`--no-pictures` to skip). `--trace` also saves every frame's hand, hip and shoulder positions for `sequence_check.py`. On Windows it blocks sleep while it runs and uses Best performance when plugged in or on battery at `--battery-min` % (default 50) or more, Balanced below that or at 15 %, then puts your power mode back (`--no-power-guard` to leave both alone; closing the lid still sleeps) |
 | `tools/sequence_check.py` | The drive's order for one session, from the seat sensor and the pulley together (`smartrow_bridge/sequence.py`; reads only): seat travel and the legs' share of the stroke (measured), how much of the handle's travel was done when the legs were flat and BioRow's rowing style factor (estimated: the pulley gives force by position, not time, so the handle's timing is worked out from the force curve and the drive time). `--pose DIR` compares the estimate with a filmed row (run `pose_video.py --trace`); `--fit` tunes the estimate to the video |
+| `tools/record_fields.py` | A session's raw pulley records (`<id>.records.csv`, saved by the bridge unless `SRB_RECORD_LOG=0`; passive, the forwarded bytes are untouched): record counts, the 100 m split times, and the unexplained `f` field against power, rate and heart rate |
 | `tools/drive_flag.py` | Drive and recovery times from the pulley's drive flag in a `sniff_pulley.py` log |
 
 - **Pass-through.** Every pulley notification is forwarded to the clone first, unchanged and in order; parsing
@@ -296,11 +297,11 @@ checksum of bytes 0-13 (bytes 14-15), CR.
 
 | Record | Fields |
 |---|---|
-| `a` | elapsed time `MMMSS` [6:11] |
+| `a` | elapsed time `MMMSS` [6:11]; at each 100 m, `,hh` at [11:14] for a few records: the elapsed time to 1/100 s when that 100 m was reached (the distance [1:6] is then the 100 m mark, e.g. `a0020000058,17` = 200 m at 0:58.17) |
 | `c` | instantaneous W [6:9], average W×10 [9:14] |
 | `d` | strokes/min ×10 [6:9], stroke count [9:13] |
 | `e` | instantaneous split `mss` [6:9], average split [9:12] |
-| `f` | `!` at [11] = rowing stopped |
+| `f` | `!` at [11] = rowing stopped; [12:14] unexplained: `--` when stopped, 15–19 while rowing, changing on a once-a-second clock (not with the strokes), loosely higher with effort (`tools/record_fields.py`) |
 | `b` | work J×10 [6:11], stroke length cm [11:14] |
 | `x`, `y`, `z` | force curve: 8 samples each at [6:14], catch to finish (24 per stroke); sample = (code − `!`) × 16 N |
 
