@@ -12,8 +12,9 @@ the stroke's length and its force at fixed distances along it (coach.SAMPLE_CM a
 WHEN the handle was where. That is estimated (handle_track): on a water rower the paddle's drag
 rises with its speed, so where the force is high the handle moves fast and where it is low it
 moves slowly. The time each 5.8 cm took is then known up to one scale, which the measured drive
-time (the seat leaving the front stop to the load ending) fixes. Two settings shape the estimate,
-both checked against video by tools/sequence_check.py --fit (pose_video.py --trace):
+time (the seat leaving the front stop to the load ending, plus END_S: the hands still travel a little
+after the load ends) fixes. The settings were fitted to video by tools/sequence_check.py --fit
+(pose_video.py --trace):
 
     lag_cm    the water and paddle take force to speed up, so speed trails force: force is
               smoothed along the stroke over this many cm (0 = drag only)
@@ -48,8 +49,10 @@ from collections.abc import Sequence
 
 SAMPLE_CM = 5.8  # coach.SAMPLE_CM: handle travel between force samples
 DRIVE_END_FRACTION = 0.05  # coach.DRIVE_END_FRACTION: the drive ends at the last sample above this share of the peak
-LAG_CM = 0.0  # handle_track's default lag (fitted against video: tools/sequence_check.py --fit)
-FLOOR = 0.10  # handle_track's default floor
+LAG_CM = 80.0  # handle_track's default lag (fitted to the 10 Nov 2026 video: tools/sequence_check.py --fit)
+FLOOR = 0.05  # handle_track's default floor (makes little difference with the lag)
+END_S = 0.10  # the hands still move this long after the load ends (flag off): filmed 10 Nov 2026, 0.1-0.2 s;
+#               fitted with LAG_CM to the 10 Nov video (error ~7 % of the stroke, at legs flat 68 % vs 67 %)
 STYLE_SHARE = 0.20  # BioRow's rowing style factor: the first 20 % of the drive
 MIN_SEAT_CM = 15.0  # phases.MIN_TRAVEL_CM: less seat travel than this is no leg drive (arms-only drill)
 MAX_GAP_S = 0.15  # phases.MAX_GAP_S: a longer gap in the seat readings during the drive: no result
@@ -153,7 +156,8 @@ class SeatTrace:
         return any(y - x > MAX_GAP_S for x, y in zip(part, part[1:]))
 
 
-def stroke_sequence(row: dict, seat: SeatTrace, lag_cm: float = LAG_CM, floor: float = FLOOR) -> dict | None:
+def stroke_sequence(row: dict, seat: SeatTrace, lag_cm: float = LAG_CM, floor: float = FLOOR,
+                    end_s: float = END_S) -> dict | None:
     """The measures above for one stroke (a strokes-file row as a dict), or None without a
     seat-timed catch and legs flat, a drive flag, a usable seat trace or a force curve."""
     catch, legs = row.get("catch_t"), row.get("legs_flat_t")
@@ -169,12 +173,13 @@ def stroke_sequence(row: dict, seat: SeatTrace, lag_cm: float = LAG_CM, floor: f
     seat_cm = s0 - s_legs  # the lidar is behind the seat: the drive brings the seat closer
     if seat_cm < MIN_SEAT_CM:
         return None
-    track = handle_track(force, length, catch, off, lag_cm, floor)
+    end = off + end_s
+    track = handle_track(force, length, catch, end, lag_cm, floor)
     if track is None:
         return None
     ts, xs = track
-    h_legs = at(ts, xs, min(legs, off))
-    t20 = catch + STYLE_SHARE * (off - catch)
+    h_legs = at(ts, xs, min(legs, end))
+    t20 = catch + STYLE_SHARE * (end - catch)
     h20, s20 = at(ts, xs, t20), seat.cm_at(t20)
     s_on = seat.cm_at(on)
     return {
@@ -184,7 +189,7 @@ def stroke_sequence(row: dict, seat: SeatTrace, lag_cm: float = LAG_CM, floor: f
         "early_cm": round(h_legs - seat_cm, 1),
         "style_pct": round(100 * (s0 - s20) / h20, 1) if s20 is not None and h20 > 1 else None,
         "seat_before_load": round(s0 - s_on, 1) if s_on is not None and on >= catch else 0.0,
-        "body_s": round(off - legs, 3),
+        "body_s": round(off - legs, 3),  # legs flat to the load ending (as phases.py)
     }
 
 

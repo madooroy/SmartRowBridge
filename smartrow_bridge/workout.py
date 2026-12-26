@@ -298,7 +298,8 @@ class Player:
             "on_target": None if target is None or recent_power is None else
             ("on" if s.low_w - tolerance(s.low_w) <= recent_power <= s.high_w + tolerance(s.high_w)
              else "under" if recent_power < s.low_w else "over"),
-            "next": {"target_w": _round(nxt.target_w), "kind": nxt.kind, "length": nxt.length} if nxt else None,
+            "next": {"target_w": _round(nxt.target_w), "kind": nxt.kind, "length": nxt.length, "name": nxt.name}
+            if nxt else None,
         })
         if s.spm_low is not None:  # a stroke-rate target: your rate (whole strokes/min) against it
             spm = round(recent_spm) if recent_spm else None
@@ -322,7 +323,7 @@ class Player:
             stop = end[0] if end else (stroke_log[-1][0] if stroke_log else start[0])
             rows = [r for r in stroke_log if start[0] <= r[0] < stop]
             judged = [r for r in rows if r[0] >= start[0] + STEP_SETTLE_S] or rows
-            d = {"step": i + 1, "kind": s.kind, "length": s.length, "intensity": s.intensity,
+            d = {"step": i + 1, "kind": s.kind, "length": s.length, "intensity": s.intensity, "name": s.name,
                  "start_s": round(start[0] - t0, 1), "end_s": round(stop - t0, 1), "complete": end is not None,
                  "target_w": _round(s.target_w), "low_w": _round(s.low_w), "high_w": _round(s.high_w),
                  "strokes": len(rows)}

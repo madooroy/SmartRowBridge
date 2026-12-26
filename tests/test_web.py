@@ -277,3 +277,33 @@ class PelotonIndexRouteTest(unittest.TestCase):
                     self.assertEqual(r.read(), b'{"classes": []}')
             finally:
                 server.shutdown()
+
+
+class NamedStepPageTest(unittest.TestCase):
+    """The page's countdown (web page and floating window) gives the HAT's answers for named steps."""
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "needs node")
+    def test_same_as_the_screen(self):
+        import subprocess
+        try:
+            from smartrow_bridge.display import screens
+        except ImportError:
+            self.skipTest("Pillow not installed")
+        from tests.test_display import NOW, named_workout
+        cases = [named_workout(8.2), named_workout(59.0, step_elapsed_s=0.8), named_workout(55.0, step_elapsed_s=5.0),
+                 named_workout(50.0, step_elapsed_s=9.0), named_workout(5.0, step_elapsed_s=5.0),
+                 named_workout(55.0, step_elapsed_s=5.0, name="", next_name="")]
+        src = PAGE.read_text(encoding="utf-8")
+        js = (src[src.index("function fmtTime"):src.index("const signed")]
+              + src[src.index("const wkName"):src.index("// A step's stroke-rate range")]
+              + src[src.index("const CD_SOON_S"):src.index("let beepsOn")])
+        run = ("const STALE_S = 5; let stateAt = 0; const performance = { now: () => 1000 * 1000 };\n" + js
+               + f"\nconst out = {json.dumps(cases)}.map((st) => {{ stateAt = 1000 - (st.age_s || 0);"
+               + " const cd = countdown(st); return cd ? [cd.phase, cd.text] : null; });"
+               + "\nconsole.log(JSON.stringify(out));")
+        out = subprocess.run(["node", "-e", run], capture_output=True, text=True, timeout=20, check=True).stdout
+        want = []
+        for st in cases:
+            cd = screens.countdown(st, NOW)
+            want.append([cd["phase"], cd["text"]] if cd else None)
+        self.assertEqual(json.loads(out), want)

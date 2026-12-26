@@ -131,7 +131,7 @@ class PlayerTest(unittest.TestCase):
                 st = p.state(t, d, 121, 0)
                 self.assertEqual((st["step"], st["left"], st["target_w"], st["on_target"]), (1, 30, 120, "on"))
                 checked += 1
-                self.assertEqual(st["next"], {"target_w": 200, "kind": "time", "length": 30})
+                self.assertEqual(st["next"], {"target_w": 200, "kind": "time", "length": 30, "name": ""})
             if t == 1072.0:
                 st = p.state(t, d, 185, 0)
                 self.assertEqual((st["step"], st["left"], st["on_target"]), (2, 18, "under"))
@@ -264,3 +264,32 @@ class FolderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CalibrationWorkoutTest(unittest.TestCase):
+    def test_the_file_reads_back_with_names_targets_and_rate(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import calibration_workout
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cal.fit")
+            calibration_workout.write(path)
+            w = workout.read_fit(path)
+        self.assertEqual(w.name, "Calibration row")
+        names = [s.name for s in w.steps]
+        self.assertEqual(names[0], "WARM-UP")
+        self.assertEqual(names[-1], "COOL-DOWN")
+        self.assertEqual(names[1:-1], ["LEGS FIRST", "USUAL"] * 10)
+        self.assertEqual(round(w.total_s / 60), 28)
+        self.assertTrue(all((s.low_pct, s.high_pct, s.spm_low, s.spm_high) == (50, 65, 19, 21) for s in w.steps))
+        # the Pi turns the % into watts at its FTP, and the screens get each step's name
+        p = workout.Player(w)
+        p.start(1000.0, 0, ftp=200)
+        t = 1000.0
+        while t <= 1310.0:
+            p.advance(t, 0)
+            t += 2.0
+        st = p.state(1310.0, 0, 120, 0)
+        self.assertEqual((st["step_name"], st["low_w"], st["high_w"]), ("LEGS FIRST", 100, 130))
+        self.assertEqual(st["next"]["name"], "USUAL")

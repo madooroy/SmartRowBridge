@@ -362,9 +362,7 @@ def workout_next(w: dict) -> str:
     n = w.get("next")
     if not n:
         return "last step"
-    what = f"{n['target_w']} W" if n.get("target_w") is not None else "free"
-    length = format_time(int(n["length"])) if n["kind"] == "time" else f"{int(n['length'])} m"
-    return f"next {what} \u00b7 {length}"
+    return "next " + _step_text(n.get("target_w"), n["kind"], n["length"], n.get("name") or "")
 
 
 # The countdown to the next step (the web page and floating window draw the same): a heads-up
@@ -372,22 +370,27 @@ def workout_next(w: dict) -> str:
 # then "GO" with the new target for GO_S seconds. Times come from the status file (written once
 # a second) and are carried forward to now with its timestamp, so the digits change on time.
 SOON_S, COUNT_S, GO_S = 10.0, 3.0, 1.5
+NAME_S = 8.0  # a named step (e.g. LEGS FIRST): its name in a band for this long after it begins
 ZONE_COLOURS = {"Recovery": (139, 148, 158), "Easy": (46, 160, 67), "Moderate": (227, 192, 42),
                 "Challenging": (240, 136, 62), "Max": (229, 83, 75)}  # as the Workout card's blocks
 # The HAT's LED (only dim red, green and blue to mix): what each effort level lights at "GO".
 ZONE_LEDS = {"Recovery": "blue", "Easy": "green", "Moderate": "yellow", "Challenging": "red", "Max": "magenta"}
 
 
-def _step_text(target_w, kind: str, length: float) -> str:
-    what = f"{target_w} W" if target_w is not None else "free"
-    return f"{what} \u00b7 " + (format_time(int(length)) if kind == "time" else f"{int(length)} m")
+def _step_text(target_w, kind: str, length: float, name: str = "") -> str:
+    """A step as "180 W · 1:00", or with its name "LEGS FIRST · 1:00" ("LEGS FIRST · 180 W · 1:00")."""
+    what = f"{target_w} W" if target_w is not None else ("" if name else "free")
+    parts = [p for p in (name.strip().upper(), what) if p]
+    return " \u00b7 ".join(parts + [format_time(int(length)) if kind == "time" else f"{int(length)} m"])
 
 
 def countdown(status: dict | None, now: float) -> dict | None:
-    """{"phase": "soon" | "count" | "go", "left": seconds to the change, "digit", "text", "zone"}, or None.
+    """{"phase": "soon" | "count" | "go" | "name", "left": seconds to the change, "digit", "text", "zone"},
+    or None.
 
     "soon" and "count" are about the next step ("text": its target and length); "go" is the step just
-    begun, or about to begin when the bridge hasn't written the change yet."""
+    begun, or about to begin when the bridge hasn't written the change yet; "name": a named step's
+    name in a band, after GO, until NAME_S into the step (the first step too)."""
     w = _workout(status)
     if not w:
         return None
@@ -395,11 +398,15 @@ def countdown(status: dict | None, now: float) -> dict | None:
     nxt = w.get("next")
     if w.get("step", 1) > 1 and w.get("step_elapsed_s") is not None and w["step_elapsed_s"] + age < GO_S:
         return {"phase": "go", "left": 0.0, "digit": None, "zone": w.get("zone"),
-                "text": _step_text(w.get("target_w"), w.get("kind", "time"), w.get("length", 0))}
-    if not nxt or w.get("left_s") is None:
+                "text": _step_text(w.get("target_w"), w.get("kind", "time"), w.get("length", 0), w.get("step_name") or "")}
+    left = w["left_s"] - age if nxt and w.get("left_s") is not None else None
+    name = (w.get("step_name") or "").strip()
+    if name and w.get("step_elapsed_s") is not None and w["step_elapsed_s"] + age < NAME_S \
+            and (left is None or left > SOON_S):
+        return {"phase": "name", "left": left, "digit": None, "zone": w.get("zone"), "text": name.upper()}
+    if left is None:
         return None
-    left = w["left_s"] - age
-    text = _step_text(nxt.get("target_w"), nxt["kind"], nxt["length"])
+    text = _step_text(nxt.get("target_w"), nxt["kind"], nxt["length"], nxt.get("name") or "")
     if left <= 0:  # the bridge hasn't written the change yet: GO on a time step (exact), wait on a distance
         return ({"phase": "go", "left": 0.0, "digit": None, "zone": nxt.get("zone"), "text": text}
                 if w.get("kind", "time") == "time" else None)
@@ -438,6 +445,14 @@ def countdown_overlay(image: Image.Image, cd: dict | None) -> Image.Image:
         return image
     colour = ZONE_COLOURS.get(cd.get("zone"), FG)
     w, h = image.size
+    if cd["phase"] == "name":  # a named step's name along the bottom, in its effort's colour
+        out = image.copy()
+        draw = ImageDraw.Draw(out)
+        band = 40
+        draw.rectangle((0, h - band, w, h), fill=colour)
+        draw.text((w // 2, h - band // 2), cd["text"], font=_fit(draw, cd["text"], 28, w - 12, True), fill=BG,
+                  anchor="mm")
+        return out
     if cd["phase"] == "soon":
         out = image.copy()
         draw = ImageDraw.Draw(out)
@@ -638,7 +653,9 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
              (power_now(status, wk["power_w"] if wk.get("power_w") is not None else m.get("power_w", 0)) or {}).get("colour")
              if rowing else None),
             ("LEFT IN STEP", workout_left(wk), None),
-            (f"TARGET  \u00b7  STEP {wk['step']}/{wk['steps']}", workout_target(wk), None),
+            ((f"STEP {wk['step']}/{wk['steps']}", wk["step_name"].strip().upper(), None)
+             if (wk.get("step_name") or "").strip() and wk.get("target_w") is None else
+             (f"TARGET  \u00b7  STEP {wk['step']}/{wk['steps']}", workout_target(wk), None)),
             ("NEXT", (workout_next(wk)[5:] if wk.get("next") else "last step"), None),
         ]
     top, tile_w, tile_h, gap = 26, 154, 82, 4

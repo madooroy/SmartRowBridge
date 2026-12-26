@@ -92,7 +92,7 @@ class StrokeSequenceTest(unittest.TestCase):
     def test_legs_alone_for_the_first_half(self):
         # constant force: the handle moves evenly; the seat covers half the stroke in half the drive
         seat = self.seat([(10.0, 10.5, 58.0, 13.0)])
-        res = sq.stroke_sequence(row(10.0, 10.5, 11.0, length=116), seat)
+        res = sq.stroke_sequence(row(10.0, 10.5, 11.0, length=116), seat, lag_cm=0, end_s=0)
         self.assertAlmostEqual(res["seat_cm"], 58, delta=1.5)
         self.assertAlmostEqual(res["legs_pct"], 50, delta=1.5)
         self.assertAlmostEqual(res["handle_at_legs"], 50, delta=1.5)
@@ -103,10 +103,20 @@ class StrokeSequenceTest(unittest.TestCase):
     def test_body_and_arms_early(self):
         # the legs take 80 % of the drive but give only 40 % of the handle's travel
         seat = self.seat([(10.0, 10.8, 46.4, 13.0)])
-        res = sq.stroke_sequence(row(10.0, 10.8, 11.0, length=116), seat)
+        res = sq.stroke_sequence(row(10.0, 10.8, 11.0, length=116), seat, lag_cm=0, end_s=0)
         self.assertAlmostEqual(res["handle_at_legs"], 80, delta=1.5)
         self.assertAlmostEqual(res["early_cm"], 116 * 0.8 - 46.4, delta=2)
         self.assertLess(res["style_pct"], 60)
+
+    def test_hands_moving_on_after_the_load_ends(self):
+        # the drive is timed to the load ending plus END_S: the same stroke reads a little earlier
+        seat = self.seat([(10.0, 10.5, 58.0, 13.0)])
+        plain = sq.stroke_sequence(row(10.0, 10.5, 11.0, length=116), seat, lag_cm=0, end_s=0)
+        later = sq.stroke_sequence(row(10.0, 10.5, 11.0, length=116), seat, lag_cm=0, end_s=0.1)
+        self.assertAlmostEqual(later["handle_at_legs"], 100 * 0.5 / 1.1, delta=1.5)
+        self.assertLess(later["handle_at_legs"], plain["handle_at_legs"])
+        self.assertEqual(later["body_s"], plain["body_s"])  # still to the load ending, as phases.py
+        self.assertEqual((sq.LAG_CM, sq.END_S), (80.0, 0.10))  # fitted to the 10 Nov video
 
     def test_seat_before_load(self):
         seat = self.seat([(10.0, 10.5, 58.0, 13.0)])
@@ -194,9 +204,9 @@ class SequenceCheckToolTest(unittest.TestCase):
         self.assertTrue((self.dir / "out.csv").read_text().startswith("t,power_w"))
 
     def test_with_video_and_fit(self):
-        text = self.run_tool("--pose", str(self.pose_dir), "--fit")
+        text = self.run_tool("--pose", str(self.pose_dir), "--fit", "--lag", "0", "--end", "0")
         self.assertIn("12 strokes paired", text)
-        self.assertIn("session time = video time +5.00 s", text)
+        self.assertIn("IMG_1.MOV: session time = video time +5.00 s", text)
         self.assertIn("hands done at legs flat: estimate 50%, video 50%", text)
         self.assertIn("Best: lag", text)
         line = next(ln for ln in text.splitlines() if ln.startswith("Through the drives"))

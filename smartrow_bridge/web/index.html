@@ -846,9 +846,10 @@ const wkTarget = (w) => w.target_w === null || w.target_w === undefined ? "free"
 function wkNext(w) {
   const n = w.next;
   if (!n) return "last step";
-  const len = n.kind === "time" ? fmtTime(n.length) : `${Math.round(n.length)} m`;
-  return `next ${n.target_w !== null && n.target_w !== undefined ? n.target_w + " W" : "free"} · ${len}`;
+  return `next ${cdStep(n.target_w, n.kind, n.length, n.name)}`;
 }
+// A named step (e.g. LEGS FIRST), in capitals, or "".
+const wkName = (w) => ((w && w.step_name) || "").trim().toUpperCase();
 // A step's stroke-rate range (a FIT workout's second target) and your rate against it.
 const wkRate = (w) => w && w.spm_low !== null && w.spm_low !== undefined
   ? (w.spm_low === w.spm_high ? `${w.spm_low}` : `${w.spm_low}–${w.spm_high}`) : null;
@@ -945,6 +946,7 @@ function renderWorkout(st) {
   // floating window), so they aren't repeated here.
   const done = w.length ? Math.min(100, Math.max(0, (1 - w.left / w.length) * 100)) : 0;
   el.innerHTML = `<span class="dimmed">STEP ${w.step}/${w.steps}</span>` +
+    (wkName(w) ? `<span class="big">${esc(wkName(w))}</span>` : "") +
     `<span>TARGET <span class="big">${esc(wkTarget(w))}</span>${w.target_w !== null && w.target_w !== undefined ? " W" : ""}</span>` +
     (wkRate(w) ? `<span>RATE <span class="big">${wkRate(w)}</span> spm</span>` : "") +
 
@@ -956,18 +958,27 @@ function renderWorkout(st) {
 // step's effort level, then GO with the new target. The status (written once a second) is carried
 // forward to now, so the digits change on time; beeps are scheduled ahead on the audio clock, so
 // they stay on time even when the browser slows this page's timers (another app in front).
-const CD_SOON_S = 10, CD_COUNT_S = 3, CD_GO_S = 1.5;
+const CD_SOON_S = 10, CD_COUNT_S = 3, CD_GO_S = 1.5, CD_NAME_S = 8;
 const ZONE_COLOURS = { Recovery: "#8b949e", Easy: "#2ea043", Moderate: "#e3c02a", Challenging: "#f0883e", Max: "#e5534b" };
-const cdStep = (target, kind, length) => `${target !== null && target !== undefined ? target + " W" : "free"} · ` +
-  (kind === "time" ? fmtTime(length) : `${Math.round(length)} m`);
+// A step as "180 W · 1:00", or with its name "LEGS FIRST · 1:00" ("LEGS FIRST · 180 W · 1:00").
+const cdStep = (target, kind, length, name = "") => {
+  const nm = (name || "").trim().toUpperCase(), has = target !== null && target !== undefined;
+  return [nm, has ? `${target} W` : (nm ? "" : "free"), kind === "time" ? fmtTime(length) : `${Math.round(length)} m`]
+    .filter((p) => p).join(" · ");
+};
 function countdown(st) {
   const w = st && st.coach && st.coach.workout;
   const age = Math.max(0, performance.now() / 1000 - stateAt), n = w && w.next;
   if (!w || w.state !== "running" || st.age_s === null || age > STALE_S) return null;  // the Pi stopped answering: no countdown
   if (w.step > 1 && w.step_elapsed_s !== null && w.step_elapsed_s !== undefined && w.step_elapsed_s + age < CD_GO_S)
-    return { phase: "go", left: 0, key: `${w.step}`, zone: w.zone, text: cdStep(w.target_w, w.kind, w.length) };
-  if (!n || w.left_s === null || w.left_s === undefined) return null;
-  const left = w.left_s - age, text = cdStep(n.target_w, n.kind, n.length), key = `${w.step + 1}`;
+    return { phase: "go", left: 0, key: `${w.step}`, zone: w.zone, text: cdStep(w.target_w, w.kind, w.length, w.step_name) };
+  const hasNext = !!n && w.left_s !== null && w.left_s !== undefined;
+  // A named step: its name in a band from GO until CD_NAME_S into it (the first step too).
+  if (wkName(w) && w.step_elapsed_s !== null && w.step_elapsed_s !== undefined && w.step_elapsed_s + age < CD_NAME_S
+      && (!hasNext || w.left_s - age > CD_SOON_S))
+    return { phase: "name", left: hasNext ? w.left_s - age : null, key: `n${w.step}`, zone: w.zone, text: wkName(w) };
+  if (!hasNext) return null;
+  const left = w.left_s - age, text = cdStep(n.target_w, n.kind, n.length, n.name), key = `${w.step + 1}`;
   if (left <= 0) return w.kind === "time" ? { phase: "go", left: 0, key, zone: n.zone, text } : null;  // distance: wait for the change
   if (left <= CD_SOON_S) return { phase: left <= CD_COUNT_S ? "count" : "soon", left, digit: Math.ceil(left), key, zone: n.zone, text };
   return null;
@@ -990,7 +1001,8 @@ function beep(at, freq, dur) {
   o.connect(v).connect(audio.destination); o.start(at); o.stop(at + dur + 0.02);
 }
 function scheduleBeeps(cd) {  // once per change of step, from 4.5 s out: three short, then a long higher one
-  if (!beepsOn || !audio || audio.state !== "running" || !cd || cd.phase === "go" || cd.left > 4.5 || beepedFor === cd.key) return;
+  if (!beepsOn || !audio || audio.state !== "running" || !cd || cd.phase === "go" || cd.phase === "name"
+      || cd.left > 4.5 || beepedFor === cd.key) return;
   beepedFor = cd.key;
   const t0 = audio.currentTime;
   [3, 2, 1].forEach((k) => { if (cd.left > k + 0.05) beep(t0 + cd.left - k, 880, 0.15); });
@@ -1012,9 +1024,11 @@ function renderCountdown(cd) {
   if (sig === cdShown) return false;
   cdShown = sig;
   if (!sig) { el.className = ""; el.innerHTML = ""; return true; }
-  el.className = cd.phase;
+  el.className = cd.phase === "name" ? "soon" : cd.phase;
   el.style.background = cd.phase === "go" ? colour : "";
-  if (cd.phase === "soon")
+  if (cd.phase === "name")
+    el.innerHTML = `<div class="band" style="background:${colour}">${esc(cd.text)}</div>`;
+  else if (cd.phase === "soon")
     el.innerHTML = `<div class="band" style="background:${colour}">NEXT ${esc(cd.text)} · IN ${cd.digit} s</div>`;
   else if (cd.phase === "count")
     el.innerHTML = `<div class="digit" style="color:${colour}">${cd.digit}</div><div class="band" style="color:${colour}">NEXT ${esc(cd.text)}</div>`;
@@ -1034,7 +1048,11 @@ function drawCountdown(g, W, H, cd) {
     const w = g.measureText(t).width;
     return w > maxW ? Math.floor(size * maxW / w) : size;
   };
-  if (cd.phase === "soon") {
+  if (cd.phase === "name") {
+    const bh = 40;
+    g.fillStyle = colour; g.fillRect(0, H - bh, W, bh);
+    txt(cd.text, W / 2, H - bh / 2, fitTo(cd.text, 28, W - 16), "#000");
+  } else if (cd.phase === "soon") {
     const bh = 34, t = `NEXT ${cd.text} · IN ${cd.digit} s`;
     g.fillStyle = colour; g.fillRect(0, H - bh, W, bh);
     txt(t, W / 2, H - bh / 2, fitTo(t, 22, W - 16), "#000");
@@ -2810,7 +2828,7 @@ function drawPipView() {
   const wkNoteText = coach ? wkNote(coach.workout) : null;
   const footer = () => {
     if (wk) {
-      const t = `STEP ${wk.step}/${wk.steps} · TARGET ${wkTarget(wk)}${wk.target_w != null ? " W" : ""} · ${wkNext(wk)}`;
+      const t = `STEP ${wk.step}/${wk.steps}${wkName(wk) ? " · " + wkName(wk) : ""} · TARGET ${wkTarget(wk)}${wk.target_w != null ? " W" : ""} · ${wkNext(wk)}`;
       text(t, W / 2, H - FOOT / 2 - 2, fit(t, 22, W - 24), C.fg, "center");
     } else if (wkNoteText) text(wkNoteText, W / 2, H - FOOT / 2 - 2, fit(wkNoteText, 22, W - 24), C.green, "center");
     else if (session.trim()) text(session.trim(), W / 2, H - FOOT / 2 - 2, 22, C.dim, "center", false);
@@ -2869,7 +2887,10 @@ function drawPipView() {
   // is (or the length note); on the right, with a workout, its step, target and what's next.
   const curveHead = (left, leftColour, top, leftBold) => {
     const time = sessionText(m);
-    const right = wk ? `${wk.step}/${wk.steps} · ${wkTarget(wk)}${wk.target_w != null ? " W" : ""} · ${wkNext(wk)}`
+    // A named step (the calibration row's LEGS FIRST): the names, short, so they fit beside the time.
+    const nextName = wk && wk.next && (wk.next.name || "").trim() ? `next ${wk.next.name.trim().toUpperCase()}` : wk ? wkNext(wk) : "";
+    const right = wk ? (wkName(wk) ? `${wkName(wk)} · ${wk.step}/${wk.steps} · ${nextName}`
+      : `${wk.step}/${wk.steps} · ${wkTarget(wk)}${wk.target_w != null ? " W" : ""} · ${wkNext(wk)}`)
       : wkNoteText || "";
     const rightColour = wk ? C.fg : wkNoteText ? C.green : C.dim;
     let x = 22;

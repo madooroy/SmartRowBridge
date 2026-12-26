@@ -553,3 +553,42 @@ class CountdownTest(unittest.TestCase):
         frame = c.step(with_workout(8.0), NOW, UPTIME, NO_BUTTONS)
         self.assertFalse(frame.fast)
         self.assertEqual(frame.image.getpixel((160, 236)), screens.ZONE_COLOURS["Challenging"])
+
+
+def named_workout(left_s, step_elapsed_s=30.0, age=0.0, name="LEGS first", next_name="usual", target=None):
+    st = with_workout(left_s, step_elapsed_s=step_elapsed_s, age=age)
+    w = st["coach"]["workout"]
+    w.update(step_name=name, target_w=target, low_w=target, high_w=target, length=60)
+    w["next"] = {"target_w": None, "kind": "time", "length": 60, "zone": "Easy", "name": next_name}
+    return st
+
+
+@unittest.skipIf(screens is None, "Pillow not installed")
+class NamedStepTest(unittest.TestCase):
+    def test_names_in_the_countdown_and_a_band_as_the_step_begins(self):
+        cd = screens.countdown(named_workout(8.2), NOW)
+        self.assertEqual((cd["phase"], cd["text"]), ("soon", "USUAL \u00b7 1:00"))
+        cd = screens.countdown(named_workout(59.0, step_elapsed_s=0.8), NOW)  # GO first
+        self.assertEqual((cd["phase"], cd["text"]), ("go", "LEGS FIRST \u00b7 1:00"))
+        cd = screens.countdown(named_workout(55.0, step_elapsed_s=5.0), NOW)  # then the name, to 8 s in
+        self.assertEqual((cd["phase"], cd["text"], cd["zone"]), ("name", "LEGS FIRST", "Easy"))
+        self.assertIsNone(screens.countdown(named_workout(50.0, step_elapsed_s=9.0), NOW))
+        cd = screens.countdown(named_workout(5.0, step_elapsed_s=5.0), NOW)  # a short step: the countdown wins
+        self.assertEqual(cd["phase"], "soon")
+        self.assertIsNone(screens.countdown_led({"phase": "name"}))
+        # with a power target the name comes first
+        self.assertEqual(screens._step_text(180, "time", 60, "legs first"), "LEGS FIRST \u00b7 180 W \u00b7 1:00")
+        self.assertEqual(screens._step_text(None, "time", 60), "free \u00b7 1:00")
+        self.assertEqual(screens.workout_next(named_workout(30.0)["coach"]["workout"]), "next USUAL \u00b7 1:00")
+
+    def test_the_last_named_step_still_shows_its_name(self):
+        st = named_workout(30.0, step_elapsed_s=2.0)
+        st["coach"]["workout"]["next"] = None
+        self.assertEqual(screens.countdown(st, NOW)["phase"], "name")
+
+    def test_drawn_over_the_screen(self):
+        c = app.Controller()
+        frame = c.step(named_workout(55.0, step_elapsed_s=3.0), NOW, UPTIME, NO_BUTTONS)
+        self.assertIsNotNone(frame)
+        img = screens.countdown_overlay(screens.Image.new("RGB", (320, 240)), {"phase": "name", "text": "LEGS FIRST", "zone": "Easy"})
+        self.assertEqual(img.getpixel((160, 230)), screens.ZONE_COLOURS["Easy"])
