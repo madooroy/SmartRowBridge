@@ -213,7 +213,8 @@ def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_
         return None
     legs = _from_crossing(ts, cms, j, back + CROSS_CM, leaving=False)
     # The seat's top speed in the drive (it moves toward the lidar: cm falling). The readings are whole
-    # centimetres, so the top is flat and noisy: its time is the middle of the readings near it.
+    # centimetres, so the top is flat and noisy: its time is the speed-weighted mean of the readings
+    # within PEAK_BAND of it (with two humps it can fall between them).
     drive = [(ts[i], -_speed(ts, cms, i)) for i in range(k, j + 1)
              if catch <= ts[i] <= legs and _seen_around(ts, i)]
     peak_v = max((v for _, v in drive), default=0.0)

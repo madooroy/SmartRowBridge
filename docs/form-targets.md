@@ -17,7 +17,7 @@ a rowing coach's review of Marc's own video overrides them.
 | Finish factor | about **−50 ms**: the body stops opening just before the handle reaches the body; positive = throwing the body back after the finish; below −100 ms = winding the body around the handle | BioRow, as above | not yet measured | pose `finish_factor_ms` (shoulders against hands; rough) |
 | Recovery order | arms away, body over, then knees ("hands past the knees before the knees bend") | Standard sequence in the technique guides Marc shared (31 Oct); RowPerfect (as above) | knees lift with the body still ~5° back (7 Nov) | pose `lean_at_knees_up`; lidar seat parked after the finish |
 
-Not set yet (needs a source before it becomes an aim): seat speed in the recovery, leg-drive time,
+Not set yet (needs a source before it becomes an aim): seat speed in the recovery, the seat's top speed in the drive and when (`seat_peak_v`, `seat_peak_t`, collected since 27 Dec), leg-drive time,
 handle-minus-seat travel as a layback gauge (calibration only, 7 Nov: r = −0.37 within one row).
 
 Changes to this file: say what changed, why and the source, in HANDOFF.md.

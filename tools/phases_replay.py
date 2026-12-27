@@ -65,7 +65,9 @@ def replay(strokes: dict, seat: tuple[list[float], list[float]], lag: float) -> 
             ev = phases.stroke_events(list(zip(st[i:j], sc[i:j])), on, off, base or None, prev_legs or None)
         row = (d["t"], d.get("distance_m"), d.get("power_w"), d.get("spm"), d.get("heart_rate"), d.get("length_cm"),
                (), d.get("drive_s"), d.get("flag_drive_s"), d.get("flag_recovery_s"), on or 0.0, off or 0.0,
-               ev["catch"] if ev else 0.0, ev["legs"] if ev else 0.0, (ev["knees_before"] or 0.0) if ev else 0.0)
+               ev["catch"] if ev else 0.0, ev["legs"] if ev else 0.0, (ev["knees_before"] or 0.0) if ev else 0.0,
+               0.0, 0.0,  # flag_on_prev_t, flag_off_prev_t: not needed here
+               ev["peak_v"] if ev else 0.0, ev["peak_t"] if ev else 0.0)
         rows.append(row)
         prev = row if on is not None else None
     return rows, exact
@@ -108,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["t", "power_w", "spm", "catch_t", "load_t", "legs_flat_t", "finish_t", "knees_before_t",
-                        *phases.PARTS, "seat_range_parked_cm"])
+                        *phases.PARTS, "seat_range_parked_cm", "seat_peak_v", "seat_peak_t"])
             st, sc = seat
             by_t = {r[0]: k for k, r in enumerate(rows)}
             for r, d in pairs:
@@ -123,7 +125,9 @@ def main(argv: list[str] | None = None) -> int:
                 w.writerow([r[0], r[2], r[3], *(round(r[i], 3) if r[i] else "" for i in
                                                 (phases.I_CATCH, phases.I_FLAG_ON, phases.I_LEGS, phases.I_FLAG_OFF,
                                                  phases.I_KNEES)),
-                            *("" if d[k] is None else round(d[k], 3) for k in phases.PARTS), rng])
+                            *("" if d[k] is None else round(d[k], 3) for k in phases.PARTS), rng,
+                            round(r[phases.I_PEAK_V], 1) if r[phases.I_PEAK_V] else "",
+                            round(r[phases.I_PEAK_T], 3) if r[phases.I_PEAK_T] else ""])
         print(f"  wrote {args.csv}")
     return 0
 
