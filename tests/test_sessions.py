@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from smartrow_bridge import coach, sessions
 from smartrow_bridge.protocol import RowingMetrics
@@ -234,6 +235,7 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(b._finish_result, {"token": token, "session": session, "action": "discard", "uploaded": []})
         self.assertFalse((self.dir / f"{session}.json").exists())
         self.assertFalse((self.dir / f"{session}.strokes.json").exists())
+        self.assertTrue((self.dir / sessions.DISCARDED_DIR / f"{session}.json").exists())  # set aside, restorable
         self.assertEqual(r.coach.strokes_total, 0)
         # Rowing on: a new session, a new file, the discarded one stays gone.
         from tests.test_coach import STEADY
@@ -241,6 +243,84 @@ class RecorderTest(unittest.TestCase):
         path = rec.update(RowingMetrics(distance_m=400), mono_now=r.t, wall_now=1_800_000_900.0)
         self.assertNotEqual(path.stem, session)
         self.assertFalse((self.dir / f"{session}.json").exists())
+
+    def test_discarded_sessions_can_be_brought_back_for_a_week(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        session = rec._id
+        (self.dir / f"{session}.seat.csv").write_text("t,cm,strength\n")
+        rec.discard()
+        bin_dir = self.dir / sessions.DISCARDED_DIR
+        self.assertTrue((bin_dir / f"{session}.json").exists())
+        self.assertTrue((bin_dir / f"{session}.seat.csv").exists())
+        self.assertIsNone(sessions.read_session(str(self.dir), session))  # not listed, not uploaded
+        self.assertNotIn(session, [x["id"] for x in sessions.list_sessions(str(self.dir))])
+        self.assertTrue(sessions.restore_discarded(str(self.dir), session))
+        self.assertIsNotNone(sessions.read_session(str(self.dir), session))
+        self.assertTrue((self.dir / f"{session}.strokes.json").exists())
+        self.assertFalse(sessions.restore_discarded(str(self.dir), session))  # already back
+        self.assertFalse(sessions.restore_discarded(str(self.dir), "../etc"))
+        # older than a week: gone for good the next time something is discarded
+        sessions.discard_files(str(self.dir), session, now=1_000.0)
+        sessions.discard_files(str(self.dir), "2026-12-26T0700", now=1_000.0 + 8 * 86400)
+        self.assertFalse((bin_dir / f"{session}.json").exists())
+
+    def test_discard_falls_back_to_deleting(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        session = rec._id
+        (self.dir / sessions.DISCARDED_DIR).write_text("not a folder")  # the move can't happen
+        with self.assertLogs("smartrow_bridge.sessions", "WARNING"):
+            rec.discard()
+        self.assertFalse((self.dir / f"{session}.json").exists())
+
+    def test_two_sessions_in_one_minute_both_kept(self):
+        from tests.test_coach import STEADY
+        r = saturday()
+        rec = self.recorder(r)
+        wall0 = 1_800_000_000.0
+        first = rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=wall0)
+        # Done, then rowing on at once: a new session whose first stroke falls in the same minute
+        r.coach.reset()
+        r.row(40, 110, STEADY, 115)
+        with mock.patch.object(sessions, "session_id", lambda t: first.stem):  # same minute for sure
+            second = rec.update(RowingMetrics(distance_m=400), mono_now=r.t, wall_now=wall0 + 20)
+        self.assertNotEqual(second.stem, first.stem)
+        self.assertTrue(second.stem.startswith(first.stem))
+        self.assertEqual(len(second.stem), len(first.stem) + 2)  # minute and second
+        self.assertTrue(sessions.ID_PATTERN.match(second.stem))
+        self.assertTrue(first.exists() and second.exists())
+        # the same session saved again keeps its own id
+        self.assertEqual(sessions.free_session_id(self.dir, json.loads(first.read_text())["started_at"]), first.stem)
+
+    def test_upload_marks_survive_the_recorder_writing_at_the_same_time(self):
+        import threading
+        from smartrow_bridge import uploads
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        record = sessions.read_session(str(self.dir), rec._id)
+        stop = threading.Event()
+
+        def recorder_keeps_writing():
+            n = 0
+            while not stop.is_set():
+                rec._written = None  # force a rewrite
+                rec.update(RowingMetrics(distance_m=6000 + n), mono_now=r.t, wall_now=1_800_000_000.0 + n)
+                n += 1
+
+        t = threading.Thread(target=recorder_keeps_writing)
+        t.start()
+        try:
+            for i in range(40):
+                uploads.record_sent(str(self.dir), record, f"dest{i}", {"activity_id": i})
+        finally:
+            stop.set()
+            t.join()
+        marks = sessions.read_session(str(self.dir), rec._id)["uploads"]
+        self.assertEqual(sorted(marks), sorted(f"dest{i}" for i in range(40)))
 
     def test_discard_while_its_upload_is_in_flight_says_where_the_copy_is(self):
         from types import SimpleNamespace

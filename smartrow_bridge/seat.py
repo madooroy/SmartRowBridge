@@ -6,9 +6,14 @@ about 100 readings a second (lidar to target, cm), which are timed here on arriv
 time.monotonic(), the clock the strokes are timed with (protocol.StrokeCurve.time). So seat
 position lines up with the pulley's strokes and drive flag to within a few ms.
 
-SRB_SEAT_SENSOR: auto (default) = any USB serial device that sends TF-Luna frames; off; or a
-port such as /dev/ttyUSB0. Plugged in or out at any time: it is looked for every few seconds.
-Nothing else in the bridge depends on it; if it is missing or fails, the bridge carries on.
+SRB_SEAT_SENSOR: auto (default) = a USB-to-serial adapter of the kinds a TF-Luna is wired to
+(CH340, CP210x, FTDI, PL2303) that sends TF-Luna frames; off; or a port such as /dev/ttyUSB0.
+In auto no other serial device is opened (a rower's own USB port, an ANT+ stick, a GPS, a board
+that resets when its port opens), and the adapters it does try are opened with DTR and RTS low.
+Plugged in or out at any time: it is looked for every few seconds. If the readings stop without an
+error (a USB link can stall silently, e.g. on a long active cable), the port is closed and opened
+again after SILENT_S. Nothing else in the bridge depends on it; if it is missing or fails, the
+bridge carries on.
 
 Each session's readings are saved beside its strokes as <id>.seat.csv (SeatWriter): one line
 per reading, t (s from the session's first stroke, as the strokes file's t), cm, strength.
@@ -40,6 +45,42 @@ RETRY_S = 10.0  # look for the lidar again this often while it isn't there
 LEAD_S = 5.0  # readings kept from before a session's first stroke
 SEAT_KEEP = 100  # newest seat files kept (~3 MB per 30 min each)
 BY_ID = "/dev/serial/by-id/*"
+SILENT_S = 1.0  # no frame for this long (the lidar sends ~100 a second): the port is reopened
+REOPEN_S = 0.2  # ... after this pause, trying the same port first
+# USB-to-serial chips a TF-Luna is wired to, by USB vendor id: CH340/CH341, Silicon Labs CP210x,
+# FTDI, Prolific PL2303. In "auto" only these are probed.
+ADAPTER_VIDS = {"1a86": "CH340", "10c4": "CP210x", "0403": "FTDI", "067b": "PL2303"}
+# The same chips by how /dev/serial/by-id names them, when the USB vendor id can't be read.
+ADAPTER_NAMES = ("1a86", "ch340", "ch341", "silicon_labs", "cp210", "ftdi", "ft232", "prolific", "pl2303")
+
+
+class Silent(Exception):
+    """The port gave no frames for SILENT_S."""
+
+
+def usb_vendor(port: str) -> str | None:
+    """The USB vendor id (4 hex digits, lower case) of the device behind a serial port, from sysfs;
+    None when it can't be read (not USB, or not Linux)."""
+    try:
+        dev = os.path.realpath(f"/sys/class/tty/{os.path.basename(os.path.realpath(port))}/device")
+    except OSError:
+        return None
+    while dev and dev != "/":
+        try:
+            with open(os.path.join(dev, "idVendor"), encoding="ascii") as fh:
+                return fh.read().strip().lower()
+        except OSError:
+            dev = os.path.dirname(dev)
+    return None
+
+
+def is_adapter(port: str, vendor: Callable[[str], str | None] = usb_vendor) -> bool:
+    """Whether port is a USB-to-serial adapter of the kinds a TF-Luna is wired to."""
+    vid = vendor(port)
+    if vid is not None:
+        return vid in ADAPTER_VIDS
+    name = os.path.basename(port).lower()
+    return any(n in name for n in ADAPTER_NAMES)
 
 
 class FrameParser:
@@ -78,14 +119,20 @@ def good(cm: int, strength: int) -> bool:
 
 def _open_serial(port: str):
     import serial  # pyserial, imported here so the bridge runs without it when the sensor is off
-    return serial.Serial(port, BAUD, timeout=0.05)
+    ser = serial.Serial()  # not opened yet: DTR and RTS are set low before it is
+    ser.port, ser.baudrate, ser.timeout = port, BAUD, 0.05
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    return ser
 
 
 class SeatSensor:
     """Reads the lidar in its own thread. readings: (seq, monotonic time, cm, strength)."""
 
     def __init__(self, setting: str = "auto", opener: Callable = _open_serial,
-                 ports: Callable[[], list[str]] | None = None) -> None:
+                 ports: Callable[[], list[str]] | None = None,
+                 adapter: Callable[[str], bool] = is_adapter) -> None:
         self.setting = setting.strip() or "auto"
         self._open = opener
         self._ports = ports or (lambda: sorted(glob.glob(BY_ID)))
@@ -97,6 +144,9 @@ class SeatSensor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._ignored: set[str] = set()  # ports found not to be a TF-Luna (until unplugged)
+        self._adapter = adapter
+        self._first: str | None = None  # a port that went silent: tried again first
+        self.reopened = 0  # times the port was reopened after going silent
 
     @property
     def connected(self) -> bool:
@@ -131,7 +181,19 @@ class SeatSensor:
             return [self.setting]
         ports = self._ports()
         self._ignored &= set(ports)  # unplugged: look at it again if it comes back
-        return [p for p in ports if p not in self._ignored]
+        out = []
+        for p in ports:
+            if p in self._ignored:
+                continue
+            if not self._adapter(p):  # another kind of serial device: never opened
+                self._ignored.add(p)
+                log.info("Seat sensor: %s is not a USB-serial adapter a TF-Luna uses; left alone", p)
+                continue
+            out.append(p)
+        if self._first in out:
+            out.remove(self._first)
+            out.insert(0, self._first)
+        return out
 
     def _probe(self, port: str):
         """Open port and check it sends TF-Luna frames; returns (serial, parser) or None."""
@@ -174,26 +236,43 @@ class SeatSensor:
             ser, parser = found
             self.port = port
             warned = False
-            log.info("Seat sensor: TF-Luna lidar on %s", os.path.realpath(port))
+            if self._first != port:
+                log.info("Seat sensor: TF-Luna lidar on %s", os.path.realpath(port))
+            pause = 1.0
             try:
                 self._read(ser, parser)
+            except Silent:
+                self.reopened += 1
+                if self.reopened == 1 or self.reopened % 100 == 0:
+                    log.warning("Seat sensor: no readings for %.1f s from %s; reopening it (%d so far)",
+                                SILENT_S, port, self.reopened)
+                self._first, pause = port, REOPEN_S
             except Exception as exc:  # noqa: BLE001 - unplugged, or the port failed
                 log.warning("Seat sensor stopped (%s); looking for it again", exc)
+                self._first = None
+            else:
+                self._first = None
             finally:
                 self.port = None
                 try:
                     ser.close()
                 except Exception:  # noqa: BLE001
                     pass
-            self._stop.wait(1.0)
+            self._stop.wait(pause)
 
     def _read(self, ser, parser: FrameParser) -> None:
+        """Readings until stopped; raises Silent after SILENT_S without a frame (the link stalled
+        with no error), or whatever the port raises (unplugged)."""
+        last = time.monotonic()
         while not self._stop.is_set():
             waiting = getattr(ser, "in_waiting", 0) or 0
             data = ser.read(max(1, waiting))
             now = time.monotonic()
             frames = parser.feed(data)
+            if not frames and now - last > SILENT_S:
+                raise Silent()
             if frames:
+                last = now
                 with self._lock:
                     for cm, strength in frames:
                         self.seq += 1

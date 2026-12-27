@@ -15,7 +15,6 @@ Skylines are only rewritten when they change, so a daily copy stays small. Stand
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import time
 from pathlib import Path

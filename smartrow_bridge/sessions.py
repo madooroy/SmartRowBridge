@@ -28,7 +28,9 @@ import json
 import logging
 import os
 import re
+import shutil
 import statistics
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -49,6 +51,26 @@ ID_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4,6}$")
 
 def session_id(started_at: float) -> str:
     return datetime.fromtimestamp(started_at).strftime("%Y-%m-%dT%H%M")
+
+
+SAME_START_S = 5.0  # a saved session that started within this of a new one is the same session
+
+
+def free_session_id(directory: Path | str, started_at: float) -> str:
+    """The new session's id: its minute (as session_id), or, when another session of that minute is
+    already saved (Done, then rowing on within the minute), its minute and second, so the second
+    doesn't overwrite the first."""
+    sid = session_id(started_at)
+    other = read_session(str(directory), sid)
+    if other is None or abs((other.get("started_at") or 0) - started_at) <= SAME_START_S:
+        return sid
+    return sid + datetime.fromtimestamp(started_at).strftime("%S")  # two in one second can't happen
+
+
+# One lock around every read-change-write of a session file in this process: the recorder (the event
+# loop) and the uploader (a thread) both rewrite it, and without the lock one could lose the other's
+# change (e.g. an upload mark, and the session would be sent twice).
+RECORD_LOCK = threading.RLock()
 
 
 class SessionRecorder:
@@ -75,7 +97,7 @@ class SessionRecorder:
             return None
         if c.session != self._session:  # a new session: name it after its first stroke
             self._session = c.session
-            self._id = session_id(wall_now - (mono_now - c.first_time))
+            self._id = free_session_id(self.directory, wall_now - (mono_now - c.first_time))
             self._written = None
             self.drill, self._drill_next = self._drill_next, False
         # Wall times from the steady clock at every write, so a clock set mid-session (the Pi has
@@ -147,16 +169,17 @@ class SessionRecorder:
         return on
 
     def discard(self) -> tuple[str | None, list[str]]:
-        """You don't want this session (X held on the screen): delete its files, so it is neither
-        kept nor uploaded. Returns its id (None if it was too short to be saved) and the
-        destinations it had already been uploaded to (those copies stay there)."""
+        """You don't want this session (X held on the screen): move its files to the discarded
+        folder (DISCARDED_DIR), so it is neither listed nor uploaded, but can be brought back for
+        DISCARDED_KEEP_DAYS (restore_discarded). Returns its id (None if it was too short to be saved)
+        and the destinations it had already been uploaded to (those copies stay there)."""
         c = self.coach
         if self._id is None or c.session != self._session:
             return None, []
         session, self._id, self._session, self._written = self._id, None, None, None
         record = read_session(str(self.directory), session) or {}
         sent = [d for d, mark in (record.get("uploads") or {}).items() if mark and not mark.get("failed")]
-        delete(str(self.directory), session)
+        discard_files(str(self.directory), session)
         return session, sent
 
     def _write(self, metrics: RowingMetrics, complete: bool, wall_now: float) -> Path | None:
@@ -164,11 +187,12 @@ class SessionRecorder:
         distance = metrics.distance_m - distance_offset([r[1] for r in rows])
         record = build_record(self.coach, self._started_at, wall_now, complete, max(0, distance),
                               metrics.elapsed_s, session=self._id, ended_at=self._ended_at, drill=self.drill)
-        previous = read_session(str(self.directory), self._id)
-        if previous and previous.get("uploads"):
-            record["uploads"] = previous["uploads"]  # what was already sent stays sent
         try:
-            path = save(self.directory, record, rows)
+            with RECORD_LOCK:  # read the marks and write them back in one step (the uploader writes them too)
+                previous = read_session(str(self.directory), self._id)
+                if previous and previous.get("uploads"):
+                    record["uploads"] = previous["uploads"]  # what was already sent stays sent
+                path = save(self.directory, record, rows)
         except OSError as exc:
             if not self._failed:
                 log.warning("Could not save the session summary in %s: %s", self.directory, exc)
@@ -295,16 +319,69 @@ def save(directory: Path | str, record: dict, strokes: list[list] | None = None)
     return path
 
 
+SESSION_FILES = ("{}.json", "{}.strokes.json", "{}.seat.csv", "{}.records.csv")
+DISCARDED_DIR = "discarded"  # discarded sessions, beside the others (not listed, not uploaded)
+DISCARDED_KEEP_DAYS = 7
+
+
 def delete(directory: str, session: str) -> None:
     """Remove a saved session and its strokes."""
     if not ID_PATTERN.match(session):
         return
-    for name in (f"{session}.json", f"{session}.strokes.json", f"{session}.seat.csv", f"{session}.records.csv"):
-        (Path(directory) / name).unlink(missing_ok=True)
+    for name in SESSION_FILES:
+        (Path(directory) / name.format(session)).unlink(missing_ok=True)
+
+
+def discard_files(directory: str, session: str, now: float | None = None) -> None:
+    """Move a session's files to the discarded folder (DISCARDED_KEEP_DAYS, then gone for good);
+    older discarded sessions are removed now. If the move fails, the files are deleted as before."""
+    if not ID_PATTERN.match(session):
+        return
+    now = time.time() if now is None else now
+    bin_dir = Path(directory) / DISCARDED_DIR
+    try:
+        bin_dir.mkdir(exist_ok=True)
+        os.chmod(bin_dir, 0o755)
+        for name in SESSION_FILES:
+            src = Path(directory) / name.format(session)
+            if src.exists():
+                shutil.move(str(src), str(bin_dir / src.name))
+                os.utime(bin_dir / src.name, (now, now))  # kept from when it was discarded
+    except OSError as exc:
+        log.warning("Could not keep discarded session %s (%s); deleted it", session, exc)
+        delete(directory, session)
+        return
+    for old in bin_dir.iterdir():
+        try:
+            if old.is_file() and now - old.stat().st_mtime > DISCARDED_KEEP_DAYS * 86400:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def restore_discarded(directory: str, session: str) -> bool:
+    """Bring a discarded session back (sudo /opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.uploads --restore ID).
+    False if it isn't in the discarded folder, or a session with that id is saved again."""
+    if not ID_PATTERN.match(session) or (Path(directory) / f"{session}.json").exists():
+        return False
+    bin_dir = Path(directory) / DISCARDED_DIR
+    if not (bin_dir / f"{session}.json").exists():
+        return False
+    with RECORD_LOCK:
+        for name in SESSION_FILES:
+            src = bin_dir / name.format(session)
+            if src.exists():
+                shutil.move(str(src), str(Path(directory) / src.name))
+    return True
 
 
 def mark_finished(directory: str, session: str) -> None:
     """Note that the rower ended this session (uploads then go at once, not FINAL_AFTER_S later)."""
+    with RECORD_LOCK:
+        _mark_finished(directory, session)
+
+
+def _mark_finished(directory: str, session: str) -> None:
     record = read_session(directory, session)
     if record is not None and not record.get("finished"):
         record["finished"] = True
@@ -791,7 +868,7 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
     ratio, parked, drive = (_trend(points, k) for k in ("rhythm_ratio", "rhythm_parked_s", "rhythm_drive_s"))
     if ratio and drive and parked:  # rows timed with the seat sensor
         r0, r1 = f"1:{ratio[0]:.1f}", f"1:{ratio[1]:.1f}"
-        out.append(f"Rhythm in Easy rowing (seat sensor): " + (f"{r0} to {r1}" if r0 != r1 else f"held at {r1}") + f"; drive {drive[0]:.2f} to "
+        out.append("Rhythm in Easy rowing (seat sensor): " + (f"{r0} to {r1}" if r0 != r1 else f"held at {r1}") + f"; drive {drive[0]:.2f} to "
                    f"{drive[1]:.2f} s; parked after the finish {parked[0]:.2f} to {parked[1]:.2f} s.")
     st = _trend(points, "steadiness")
     if st:

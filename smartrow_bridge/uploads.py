@@ -179,13 +179,14 @@ def record_sent(directory: str, record: dict, dest: str, result: dict) -> bool:
     """Note the result in the session's file (also if it was rewritten meanwhile: sent is sent).
 
     sent_for is the version that was sent, so a note is sent again for a newer one."""
-    current = sessions.read_session(directory, record["id"])
-    if current is None:
-        return False
-    uploads = dict(current.get("uploads") or {})
-    uploads[dest] = {**result, "sent_at": round(time.time()), "sent_for": record.get("saved_at")}
-    current["uploads"] = uploads
-    sessions.save(directory, current)
+    with sessions.RECORD_LOCK:  # the recorder rewrites the same file: one at a time
+        current = sessions.read_session(directory, record["id"])
+        if current is None:
+            return False
+        uploads = dict(current.get("uploads") or {})
+        uploads[dest] = {**result, "sent_at": round(time.time()), "sent_for": record.get("saved_at")}
+        current["uploads"] = uploads
+        sessions.save(directory, current)
     return True
 
 
@@ -429,6 +430,8 @@ def main(argv: list[str] | None = None) -> int:
                        "intervals) from the session as it is now, without uploading again")
     group.add_argument("--drill", metavar="ID", help="mark a saved session as drills (forgot to hold B) and "
                        "rewrite its uploads: no analysis, the drills description")
+    group.add_argument("--restore", metavar="ID", help="bring back a session discarded on the screen (X held) "
+                       f"in the last {sessions.DISCARDED_KEEP_DAYS} days; it is then listed and uploaded as usual")
     p.add_argument("--to", choices=("intervals", "strava"), help="with --send: only this destination")
     p.add_argument("--intervals-id", help="with --update: the intervals.icu activity (e.g. i203354284), "
                    "if not the one the session was sent as")
@@ -442,6 +445,13 @@ def main(argv: list[str] | None = None) -> int:
         return _update(settings, args.update, args.intervals_id, args.strava_id)
     if args.drill:
         return _drill(settings, args.drill)
+    if args.restore:
+        if sessions.restore_discarded(settings.session_dir, args.restore):
+            print(f"Session {args.restore} restored")
+            return 0
+        print(f"No discarded session {args.restore} to restore (kept {sessions.DISCARDED_KEEP_DAYS} days; "
+              f"or a session with that id is saved)", file=sys.stderr)
+        return 1
     out_file = args.fit or args.tcx
     session = out_file[0] if out_file else args.send
     record = sessions.read_session(settings.session_dir, session)

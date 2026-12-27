@@ -78,9 +78,17 @@ if [[ ! -f /etc/default/smartrow-bridge ]]; then
 fi
 install -m 644 deploy/smartrow-bridge.service /etc/systemd/system/smartrow-bridge.service
 
+# Restarted to run the new code only if it was running; a bridge stopped on purpose (for a test) stays
+# stopped, and a first install starts it.
+start_or_restart() {
+    if ! systemctl is-enabled --quiet "$1" 2>/dev/null; then
+        systemctl enable --now "$1"
+    else
+        systemctl try-restart "$1"
+    fi
+}
 systemctl daemon-reload
-systemctl enable smartrow-bridge.service
-systemctl restart smartrow-bridge.service
+start_or_restart smartrow-bridge.service
 
 # Wi-Fi watchdog (tools/wifi_watchdog.sh): once a minute, reconnect Wi-Fi if the router stops answering.
 sed -e "s|@REPO@|$PWD|g" deploy/smartrow-wifi-watchdog.service > /etc/systemd/system/smartrow-wifi-watchdog.service
@@ -116,14 +124,14 @@ if [[ -f /etc/systemd/system/smartrow-display.service ]]; then
     install -m 644 deploy/smartrow-display.service /etc/systemd/system/smartrow-display.service
     install -D -m 755 deploy/smartrow-display.shutdown /usr/lib/systemd/system-shutdown/smartrow-display.shutdown
     systemctl daemon-reload
-    systemctl restart smartrow-display.service
+    systemctl try-restart smartrow-display.service
 fi
 
 # Optional web page (tools/setup_web.sh): keep its service file up to date.
 if [[ -f /etc/systemd/system/smartrow-web.service ]]; then
     install -m 644 deploy/smartrow-web.service /etc/systemd/system/smartrow-web.service
     systemctl daemon-reload
-    systemctl restart smartrow-web.service
+    systemctl try-restart smartrow-web.service
 fi
 
 echo

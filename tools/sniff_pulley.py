@@ -203,7 +203,7 @@ async def main() -> int:
 
     async def session(target) -> None:
         """One connection: map, subscribe, drive the pulley, log; returns when it drops or the user stops."""
-        nonlocal count, flash, first
+        nonlocal first  # count and flash: notified() below reaches main()'s own
         dropped = asyncio.Event()
         async with BleakClient(target, adapter=args.adapter, timeout=20.0,
                                disconnected_callback=lambda _: dropped.set()) as client:

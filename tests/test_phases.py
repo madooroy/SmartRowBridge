@@ -272,6 +272,13 @@ class BridgeWithSeatTest(unittest.TestCase):
 
 
 
+def _has_pillow() -> bool:
+    """The screen's app (smartrow_bridge.display) needs Pillow."""
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
+@unittest.skipUnless(_has_pillow(), "Pillow not installed (the screen's extras)")
 class FilmModeTest(unittest.TestCase):
     def test_flag_reaches_the_led_only_in_film_mode(self):
         import os

@@ -2,7 +2,7 @@ import struct
 import unittest
 from types import SimpleNamespace
 
-from smartrow_bridge import coach, config, ftms, status
+from smartrow_bridge import config, ftms, status
 from smartrow_bridge.protocol import RowingMetrics, SmartRowParser
 from tests.test_coach import FULL, SHORT, STEADY, Rower
 

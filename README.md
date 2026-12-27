@@ -400,8 +400,11 @@ without a phone:
   and rewrite what was uploaded:
   `sudo /opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.uploads --drill SESSION` (the session id,
   e.g. `2026-11-05T0603`, from `--status`). intervals.icu keeps any efforts it had already marked.
-- **Discard:** rowed a warm-up you don't want kept? Hold button **X** for 2 seconds. The Pi deletes that
-  session, so it is neither kept nor uploaded, and starts a new one when you row on. (A quick tap of X still
+- **Discard:** rowed a warm-up you don't want kept? Hold button **X** for 2 seconds. The Pi sets that
+  session aside, so it is neither listed nor uploaded, and starts a new one when you row on. Discarded by
+  mistake? For 7 days it can be brought back:
+  `sudo /opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.uploads --restore SESSION` (the session id,
+  e.g. 2026-12-26T0715); after that it is gone for good. (A quick tap of X still
   brings back the interval summary.) The pulley's own metres, which the SmartRow app and the rowing screen
   show, reset when you start a new workout in the SmartRow app. If the session had already been uploaded,
   the screen says where, so you can delete it there.

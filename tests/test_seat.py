@@ -71,14 +71,19 @@ class SensorTest(unittest.TestCase):
         ports = {"/dev/serial/by-id/usb-0000_modem": FakePort(b"hello modem\r\n" * 20),
                  "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0":
                      FakePort(b"".join(frame(cm) for cm in range(34, 120)))}
-        s = seat.SeatSensor("auto", opener=lambda p: ports[p], ports=lambda: sorted(ports))
+        opened = []
+
+        def opener(p):
+            opened.append(p)
+            return ports[p]
+
+        s = seat.SeatSensor("auto", opener=opener, ports=lambda: sorted(ports))
         with mock.patch.object(seat, "PROBE_S", 0.2):
             s.start()
             self.assertTrue(self.wait_for(lambda: s.latest() is not None and s.latest()[2] == 119))
             s.stop()
-        self.assertIn("1a86", s.port or "")
         self.assertIn("/dev/serial/by-id/usb-0000_modem", s._ignored)
-        self.assertTrue(ports["/dev/serial/by-id/usb-0000_modem"].closed)
+        self.assertNotIn("/dev/serial/by-id/usb-0000_modem", opened)  # not an adapter: never opened
         readings = s.since(0)
         cms = [r[2] for r in readings]
         self.assertEqual(cms, sorted(cms))  # in order
@@ -98,6 +103,87 @@ class SensorTest(unittest.TestCase):
             s.start()
             self.assertTrue(self.wait_for(lambda: len(opened) >= 2))
             s.stop()
+
+    def test_a_port_that_answers_but_isnt_a_lidar_is_closed_and_left_alone(self):
+        ports = {"/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A1-if00-port0": FakePort(b"GPS $GPGGA\r\n" * 50)}
+        s = seat.SeatSensor("auto", opener=lambda p: ports[p], ports=lambda: sorted(ports))
+        with mock.patch.object(seat, "PROBE_S", 0.1):
+            s._stop.wait = lambda t: s._stop.is_set() or (s.stop() or True)  # one pass
+            s._run()
+        port = next(iter(ports))
+        self.assertTrue(ports[port].closed)
+        self.assertIn(port, s._ignored)
+
+    def test_only_lidar_adapters_are_tried_in_auto(self):
+        self.assertTrue(seat.is_adapter("/dev/ttyUSB0", vendor=lambda p: "1a86"))
+        self.assertTrue(seat.is_adapter("/dev/ttyUSB0", vendor=lambda p: "10C4".lower()))
+        self.assertFalse(seat.is_adapter("/dev/ttyACM0", vendor=lambda p: "2341"))  # an Arduino
+        self.assertFalse(seat.is_adapter("/dev/ttyACM0", vendor=lambda p: "04d8"))  # a rower's monitor
+        # without a readable vendor id, by the by-id name
+        none = lambda p: None  # noqa: E731
+        self.assertTrue(seat.is_adapter("/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART-if00-port0", none))
+        self.assertTrue(seat.is_adapter("/dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller-if00", none))
+        self.assertFalse(seat.is_adapter("/dev/serial/by-id/usb-Dynastream_ANT_USB-m_Stick_123-if00-port0", none))
+        self.assertFalse(seat.is_adapter("/dev/serial/by-id/usb-Arduino__www.arduino.cc__0043-if00", none))
+        # a port named in the setting is used whatever it is
+        s = seat.SeatSensor("/dev/ttyACM0", adapter=lambda p: False)
+        self.assertEqual(s._candidates(), ["/dev/ttyACM0"])
+
+    def test_usb_vendor_from_sysfs(self):
+        import tempfile
+        root = tempfile.mkdtemp()
+        dev = os.path.join(root, "devices", "usb1", "1-1", "1-1:1.0", "ttyUSB0")
+        os.makedirs(dev)
+        with open(os.path.join(root, "devices", "usb1", "1-1", "idVendor"), "w") as fh:
+            fh.write("1a86\n")
+        real = os.path.realpath
+        with mock.patch.object(seat.os.path, "realpath",
+                               lambda p: dev if p.startswith("/sys/class/tty/") else real(p)):
+            self.assertEqual(seat.usb_vendor("/dev/ttyUSB0"), "1a86")
+        self.assertIsNone(seat.usb_vendor("/dev/does-not-exist-xyz"))
+
+    def test_opened_with_dtr_and_rts_low(self):
+        calls = []
+
+        class FakeSerial:
+            def __setattr__(self, k, v):
+                calls.append((k, v))
+                object.__setattr__(self, k, v)
+
+            def open(self):
+                calls.append(("open", None))
+
+        fake = mock.MagicMock()
+        fake.Serial = FakeSerial
+        with mock.patch.dict("sys.modules", {"serial": fake}):
+            seat._open_serial("/dev/ttyUSB0")
+        names = [k for k, _ in calls]
+        self.assertLess(names.index("dtr"), names.index("open"))
+        self.assertLess(names.index("rts"), names.index("open"))
+        self.assertIn(("dtr", False), calls)
+        self.assertIn(("rts", False), calls)
+
+    def test_a_stalled_port_is_reopened(self):
+        """A USB link that stops sending without an error: closed and opened again after SILENT_S."""
+        opened = []
+
+        def opener(port):
+            opened.append(port)
+            return FakePort(b"".join(frame(50 + len(opened)) for _ in range(30)))  # then silence, no error
+
+        s = seat.SeatSensor("/dev/ttyUSB0", opener=opener)
+        with mock.patch.object(seat, "PROBE_S", 0.2), mock.patch.object(seat, "SILENT_S", 0.1), \
+                mock.patch.object(seat, "REOPEN_S", 0.0), mock.patch.object(seat, "PROBE_FRAMES", 1):
+            s.start()
+            self.assertTrue(self.wait_for(lambda: len(opened) >= 3 and s.latest() is not None))
+            s.stop()
+        self.assertGreaterEqual(s.reopened, 2)
+        self.assertEqual(set(opened), {"/dev/ttyUSB0"})
+
+    def test_a_stalled_lidar_in_auto_is_tried_first_again(self):
+        s = seat.SeatSensor("auto", ports=lambda: ["/dev/a", "/dev/b"], adapter=lambda p: True)
+        s._first = "/dev/b"
+        self.assertEqual(s._candidates(), ["/dev/b", "/dev/a"])
 
     def test_nothing_there(self):
         s = seat.SeatSensor("auto", opener=lambda p: None, ports=lambda: [])

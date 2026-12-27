@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import statistics
 
-from .coach import back_share, mean_curve, stall_at  # noqa: F401 - back_share kept for callers
+from .coach import mean_curve, stall_at
 
 BIN_S = 15.0  # power averaged over this, to find steps
 STEP_TOL_PCT, STEP_TOL_W = 6.0, 8.0  # a bin this far from the step so far (both ways) starts a new step
