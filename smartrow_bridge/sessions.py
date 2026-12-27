@@ -468,10 +468,15 @@ class ReferenceCache:
         files = sorted(p for p in Path(self.directory).glob("*.json") if ID_PATTERN.match(p.stem))
         if not files:
             return ()
-        try:
-            return (len(files), files[-1].name, files[-1].stat().st_mtime_ns)
-        except OSError:
-            return (len(files), files[-1].name, 0)
+        # The newest change to any saved session, not only the newest one: an older session edited
+        # (uploads --drill, --update) changes the usual finish, stall and rhythm the reference carries.
+        latest = 0
+        for f in files:
+            try:
+                latest = max(latest, f.stat().st_mtime_ns)
+            except OSError:  # removed while listing
+                pass
+        return (len(files), files[-1].name, latest)
 
     def refresh(self) -> dict | None:
         key = self._state()

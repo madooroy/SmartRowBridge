@@ -567,6 +567,11 @@ class ReferenceCacheTest(unittest.TestCase):
             self.assertIsNone(cache.get())  # too old now, as the uncached read says
         sessions.save(d, {"id": "2026-11-27T0700", "started_at": now})
         self.assertTrue(cache.stale())  # a session saved since
+        cache.refresh()
+        self.assertFalse(cache.stale())
+        older = os.path.join(d, "2026-11-26T0700.json")
+        os.utime(older, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))  # an older session edited (--drill)
+        self.assertTrue(cache.stale())
 
 
 class CoachFtpTest(unittest.TestCase):
