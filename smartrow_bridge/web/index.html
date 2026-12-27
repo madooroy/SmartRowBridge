@@ -1085,8 +1085,8 @@ setInterval(() => {  // ten times a second (slower when the browser holds this p
 // Done, Drills and Discard once the rower has stopped (the coach idle, MIN strokes), as the screen's
 // buttons: the first tap says what it does, a second one does it; nothing tapped for END_CONFIRM_S
 // puts the buttons back. Then the bridge's answer (finish.token) and the uploads as they go.
-const END_CONFIRM_S = 5, END_MIN_STROKES = 30, END_SHOW_S = 300;
-let endMode = null, endUntil = 0, endSent = null, endKey = "";
+const END_CONFIRM_S = 5, END_MIN_STROKES = 30, END_SHOW_S = 300, END_ACK_S = 10, END_TAP_GUARD_S = 0.4;
+let endMode = null, endUntil = 0, endSent = null, endKey = "", endBusy = false, endError = null, endSwapAt = 0;
 const END_TEXT = {
   finish: ["End row", "done", "<b>End this row?</b> It's saved as finished and sent to intervals.icu and Strava now.", "Keep rowing"],
   drill: ["Drills", "drill", "<b>Mark this row as drills?</b> It's still kept and uploaded, but the coach won't analyse it or use it as your reference.", "Cancel"],
@@ -1119,21 +1119,33 @@ function renderEnd(st) {
   const stopped = fresh && !st.rowing && coach && coach.idle !== false;
   let html = "", key = "";
   if (endSent && (now - endSent.at > END_SHOW_S || (st && st.rowing))) endSent = null;  // rowing again: a new session
+  if (endSent && !endSent.fin && st && st.finish && st.finish.token === endSent.token) endSent.fin = { ...st.finish };  // answered: kept
+  if (endSent && !endSent.fin && now - endSent.at > END_ACK_S) {
+    endSent = null;
+    endError = { text: "The bridge didn't answer. Try again, or use the Pi's buttons.", until: now + 6 };
+  }
+  if (endError && now > endError.until) endError = null;
   if (!live || reviewing || !fresh) {
     key = "";
+  } else if (endError) {
+    key = "err" + endError.text; html = `<div class="q"><b>Not done:</b> ${endError.text}</div>`;
+  } else if (endBusy || (endSent && !endSent.fin)) {
+    key = "wait"; html = `<div class="q"><b>Asking the bridge…</b></div>`;
   } else if (endSent) {
-    const fin = st.finish || {};
-    if (fin.token !== endSent.token) {
-      key = "wait"; html = `<div class="q"><b>Asking the bridge…</b></div>`;
+    const fin = endSent.fin;
+    const sent = (fin.uploaded || []).map((d) => d.replace(" activity", ""));
+    if (!fin.session && endSent.action !== "drill") {
+      key = "none"; html = `<div class="q"><b>Nothing was saved yet</b><span>Rowing again starts a new session.</span></div>`;
     } else if (endSent.action === "finish") {
       const ups = endUploads(st);
       key = "fin" + ups;
       html = `<div class="q"><b>Row ended</b><br>${ups}<span>Rowing again starts a new session.</span></div>`;
     } else if (endSent.action === "discard") {
-      key = "dis"; html = `<div class="q"><b>Row discarded</b><span>Set aside on the Pi for 7 days (uploads --restore brings it back). Rowing again starts a new session.</span></div>`;
+      key = "dis";
+      html = `<div class="q"><b>Row discarded</b><span>${sent.length ? `Already sent to ${sent.join(" and ")}: delete it there. ` : ""}Set aside on the Pi for 7 days (uploads --restore brings it back). Rowing again starts a new session.</span></div>`;
     } else {
       key = "drl" + fin.drill;
-      html = `<div class="q"><b>${fin.drill ? "Marked as drills" : "Coached again"}</b><span>${fin.drill ? "Kept and uploaded, not analysed." : "No longer marked as drills."}</span></div>`;
+      html = `<div class="q"><b>${fin.drill ? "Marked as drills" : "Coached again"}</b><span>${fin.drill ? "Not analysed by the coach (an upload already sent stays as it is)." : "No longer marked as drills."}</span></div>`;
       if (now - endSent.at > END_CONFIRM_S) endSent = null;  // then the buttons again (Done is still to do)
     }
   } else if (stopped && (coach.session_strokes || 0) >= END_MIN_STROKES) {
@@ -1153,30 +1165,32 @@ function renderEnd(st) {
   }
   box.hidden = !html;
   box.classList.toggle("confirm", !!html && !key.startsWith("b"));
-  if (key !== endKey) { box.innerHTML = html; endKey = key; }  // (not rebuilt each second: taps land)
+  if (key !== endKey) { box.innerHTML = html; endKey = key; endSwapAt = now; }  // (not rebuilt each second: taps land)
   if (html) endPlace();
 }
 
 async function endSend(action, st) {
+  if (endBusy) return;  // one request at a time
   const route = action === "drill" ? `/session/drill?on=${st && st.drill ? 0 : 1}` : `/session/${action}`;
+  endBusy = true; endMode = null;
+  renderEnd(state);
   try {
     const r = await fetch(route, { method: "POST" });
     if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
-    endSent = { token: (await r.json()).token, action, at: Date.now() / 1000 };
+    endSent = { token: (await r.json()).token, action, at: Date.now() / 1000, fin: null };
   } catch (e) {
     endSent = null;
-    $("endRow").innerHTML = `<div class="q"><b>Not done:</b> ${e.message}</div>`;
-    endKey = "err";
-    setTimeout(() => { endKey = ""; renderEnd(state); }, 4000);
-    return;
+    endError = { text: String(e.message || e).replace(/[<>&]/g, ""), until: Date.now() / 1000 + 6 };
+  } finally {
+    endBusy = false;
   }
-  endMode = null;
   renderEnd(state);
 }
 
 $("endRow").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-end]");
-  if (!b) return;
+  if (!b || endBusy) return;
+  if (Date.now() / 1000 - endSwapAt < END_TAP_GUARD_S) return;  // a double tap doesn't confirm the panel it opened
   const what = b.dataset.end;
   if (what === "cancel") { endMode = null; }
   else if (what === "go") { if (endMode && Date.now() / 1000 < endUntil) endSend(endMode, state); return; }

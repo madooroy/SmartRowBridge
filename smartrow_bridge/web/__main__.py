@@ -19,9 +19,11 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import logging
 import os
+import socket
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -77,7 +79,26 @@ def status_payload(path: str, now: float | None = None) -> dict:
 # The page's end-of-row buttons: the screen's Y (finish), B held (drill) and X held (discard).
 SESSION_ACTIONS = {"/session/finish": "finish", "/session/drill": "drill", "/session/discard": "discard"}
 
-def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_index: str | None = None):
+def own_host(host: str) -> bool:
+    """A Host this page is served as: an IP address, localhost, NAME.local, the Pi's own name, or one
+    listed in SRB_WEB_HOSTS. Another name (a site that points its own name at the Pi, DNS rebinding)
+    may not ask for anything."""
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    name = name.strip("[]").lower()
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    extra = {h.strip().lower() for h in os.environ.get("SRB_WEB_HOSTS", "").split(",") if h.strip()}
+    return name in {"localhost", socket.gethostname().lower()} | extra or name.endswith(".local")
+
+
+def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_index: str | None = None,
+                 request_file: str | None = None):
+    request_file = request_file or status_file.WEB_REQUEST_PATH
     peloton_index = peloton_index or _env("SRB_PELOTON_INDEX", PELOTON_INDEX)
 
     class Handler(BaseHTTPRequestHandler):
@@ -158,7 +179,7 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                 return
             # Only this page may ask: a browser sends Origin with a POST, and another site's differs.
             origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
-            if not host or origin.split("://", 1)[-1] != host:
+            if not host or origin.split("://", 1)[-1] != host or not own_host(host):
                 self._send(HTTPStatus.FORBIDDEN, b"Not from this page\n", "text/plain; charset=utf-8")
                 return
             if route in SESSION_ACTIONS:
@@ -184,7 +205,11 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
             """Done, Drills or Discard from the page, once the rower has stopped: left for the bridge as
             the screen's buttons leave them (status.request_path), the token returned for the page to
             follow it in the status (finish.token)."""
-            if update.rowing(status_payload(path)):
+            st = status_payload(path)
+            if not st or st.get("age_s") is None or st["age_s"] > 10:
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"The bridge isn't running\n", "text/plain; charset=utf-8")
+                return
+            if update.rowing(st):
                 self._send(HTTPStatus.CONFLICT, b"Stop rowing first\n", "text/plain; charset=utf-8")
                 return
             token = f"{time.time():.3f}"
@@ -192,7 +217,7 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
             if action == "drill":
                 request["on"] = "on=0" not in query.split("&")
             try:
-                status_file.write(status_file.request_path(path), request)
+                status_file.write(request_file, request)
             except OSError as exc:
                 log.warning("Request %s not written: %s", action, exc)
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"Couldn't reach the bridge\n", "text/plain; charset=utf-8")
@@ -206,8 +231,8 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
 
 
 def serve(port: int, path: str, host: str = "",
-          session_dir: str = sessions.DEFAULT_DIR) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(path, session_dir))
+          session_dir: str = sessions.DEFAULT_DIR, request_file: str | None = None) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(path, session_dir, request_file=request_file))
     server.daemon_threads = True
     return server
 

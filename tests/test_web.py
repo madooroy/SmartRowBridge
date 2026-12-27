@@ -23,7 +23,10 @@ class WebTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.tmp.name) / "status.json")
         self.sessions = Path(self.tmp.name) / "sessions"
-        self.server = serve(0, self.path, host="127.0.0.1", session_dir=str(self.sessions))
+        self.request_file = str(Path(self.tmp.name) / "web" / "request.json")
+        Path(self.request_file).parent.mkdir()
+        self.server = serve(0, self.path, host="127.0.0.1", session_dir=str(self.sessions),
+                            request_file=self.request_file)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -53,7 +56,7 @@ class WebTest(unittest.TestCase):
                               ("/session/drill", "drill"), ("/session/drill?on=0", "drill")):
             code, body = self.post(route)
             self.assertEqual(code, 202, route)
-            req = status.take_request(self.path)
+            req = status.take_file(self.request_file)
             self.assertEqual(req["action"], action)
             self.assertEqual(req["token"], json.loads(body)["token"])
             if action == "drill":
@@ -64,8 +67,24 @@ class WebTest(unittest.TestCase):
                                              RowingMetrics(power_w=120, stroke_rate_spm=20), rowing=True))
         self.assertEqual(self.post("/session/finish", origin=False)[0], 403)
         self.assertEqual(self.post("/session/finish")[0], 409)
-        self.assertIsNone(status.take_request(self.path))
+        self.assertIsNone(status.take_file(self.request_file))
         self.assertEqual(self.post("/session/nothing")[0], 404)
+        req = urllib.request.Request(self.base + "/session/finish", method="POST", data=b"",
+                                     headers={"Origin": "http://evil.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+
+    def test_end_row_refused_when_the_bridge_is_not_running(self):
+        self.assertEqual(self.post("/session/finish")[0], 503)  # no status file at all
+        self.assertIsNone(status.take_file(self.request_file))
+
+    def test_own_host(self):
+        from smartrow_bridge.web.__main__ import own_host
+        for h in ("192.168.100.106:8080", "127.0.0.1", "[::1]:8080", "pirower.local:8080", "localhost:8080"):
+            self.assertTrue(own_host(h), h)
+        for h in ("evil.example:8080", "pirower.attacker.com", ""):
+            self.assertFalse(own_host(h), h)
 
     def test_page(self):
         code, headers, body = self.get("/")

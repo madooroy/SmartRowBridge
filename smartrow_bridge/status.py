@@ -107,9 +107,19 @@ def send_request(status_path: str, action: str) -> str:
     return token
 
 
+# The web page's requests (Done, Drills, Discard): a file of its own, in the web service's own runtime
+# directory (systemd RuntimeDirectory=, owned by its unprivileged user), as it can't write beside the
+# status file; the bridge (root) takes them from there too.
+WEB_REQUEST_PATH = os.environ.get("SRB_WEB_REQUEST_FILE", "/run/smartrow-bridge-web/request.json")
+
+
 def take_request(status_path: str) -> dict | None:
     """The waiting request, if any (removed, so it is handled once)."""
-    path = request_path(status_path)
+    return take_file(request_path(status_path))
+
+
+def take_file(path: str) -> dict | None:
+    """A request file's request, if any (removed, so it is handled once)."""
     request = read(path)
     if request is not None:
         try:

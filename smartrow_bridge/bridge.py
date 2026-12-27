@@ -104,6 +104,7 @@ class Bridge:
         self._hr_logged = 0  # relayed heart-rate updates counted in the last stats line
         self.uploader = None
         self._finish_result: dict | None = None  # the last "Done" (button Y) handled, for the screen
+        self.web_request_file = status.WEB_REQUEST_PATH  # the web page's Done, Drills, Discard
         if self.recorder is not None:
             from .uploads import Settings, Uploader
             self.uploader = Uploader(Settings(cfg.session_dir, cfg.intervals_key_file, cfg.intervals_upload,
@@ -316,7 +317,8 @@ class Bridge:
 
     def _handle_request(self) -> None:
         """Requests from the screen (status.send_request): "finish" = button Y, you're done."""
-        request = status.take_request(self.cfg.status_file)
+        request = status.take_request(self.cfg.status_file) or status.take_file(
+            getattr(self, "web_request_file", status.WEB_REQUEST_PATH))
         if not request:
             return
         if request.get("action") == "discard":

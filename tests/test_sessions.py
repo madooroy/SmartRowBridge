@@ -222,6 +222,25 @@ class RecorderTest(unittest.TestCase):
         b._handle_request()  # nothing waiting: nothing happens
         self.assertEqual(b._finish_result["token"], token)
 
+    def test_bridge_handles_done_from_the_web_page(self):
+        """The page's requests come in their own file (the web service can't write beside the status)."""
+        from types import SimpleNamespace
+        from smartrow_bridge import status
+        from smartrow_bridge.bridge import Bridge
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        b = object.__new__(Bridge)
+        b.cfg = SimpleNamespace(status_file=str(Path(self.tmp.name) / "status.json"), session_dir=str(self.dir))
+        b.web_request_file = str(Path(self.tmp.name) / "web-request.json")
+        b.recorder, b.coach, b.uploader, b._finish_result = rec, r.coach, None, None
+        b.parser = SimpleNamespace(metrics=RowingMetrics(distance_m=6000))
+        status.write(b.web_request_file, {"action": "finish", "token": "w1"})
+        session = rec._id
+        b._handle_request()
+        self.assertEqual(b._finish_result, {"token": "w1", "session": session})
+        self.assertFalse(Path(b.web_request_file).exists())  # taken once
+
     def test_bridge_discards_from_the_screen(self):
         from types import SimpleNamespace
         from smartrow_bridge import status

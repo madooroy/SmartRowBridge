@@ -16,8 +16,12 @@ TimeoutStopSec=5
 # Read-only page on an unprivileged port: no root needed.
 DynamicUser=yes
 ProtectSystem=strict
-# Its one write: the update request file (web/update.py); the updater, not the page, does the rest.
+# Its writes: the update request file (web/update.py; the updater, not the page, does the rest) and
+# Done / Drills / Discard for the bridge, in its own runtime directory /run/smartrow-bridge-web
+# (status.WEB_REQUEST_PATH), which the bridge (root) reads.
 ReadWritePaths=-/var/lib/smartrow-bridge/update
+RuntimeDirectory=smartrow-bridge-web
+RuntimeDirectoryMode=0755
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
