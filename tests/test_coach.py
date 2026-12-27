@@ -1096,6 +1096,47 @@ class OverEffortTest(unittest.TestCase):
         from smartrow_bridge import intervals
         self.assertRegex(intervals.effort_line(i), r"finish \u2212\d+% over it")
 
+    def fell(self, first: int):
+        """An effort whose power fell from first to 150 W."""
+        return coach.over_effort(self.strokes([(20, first, STEADY, 115), (20, 155, STEADY, 115),
+                                               (20, 150, STEADY, 115)]))
+
+    def within(self, *overs, workout=None, **extra):
+        """The line on what moved within the efforts, each 230 s long and 300 s after the one before."""
+        lines = coach.findings([{"index": k + 1, "started_at_s": 300 * k, "duration_s": 230, "rating": "good",
+                                 "finish_pct": 0, "power_w": 150, "intensity": "Moderate", "over": o, **extra}
+                                for k, o in enumerate(overs)], workout)
+        return " ".join(x for x in lines if "first third to" in x)
+
+    def test_a_clear_fade_in_power_gets_a_word_on_pacing(self):
+        clear, slight = self.fell(170), self.fell(160)
+        self.assertEqual((clear["change"]["power_pct"], slight["change"]["power_pct"]), (-11.8, -6.2))
+        text = self.within(clear, slight)
+        self.assertTrue(text.startswith("Within the effort, first third to last: I1 power \u2212"), text)
+        self.assertIn(". A clear fade in power in I1: at an even pace the same work feels hard later, unless the "
+                      "fast start was the plan.", text)
+        self.assertNotIn("even pace", self.within(slight))  # told, without advice: elite races start this fast
+        many = self.within(*[clear] * 5, slight)
+        self.assertIn("6 of 6 efforts faded", many)
+        self.assertIn("A clear fade in power in 5 of 6 efforts: ", many)  # the same count as the line it is on
+
+    def test_no_word_on_pacing_without_easy_rowing_before(self):
+        text = self.within(self.fell(170), no_reference=True)  # as the other lines on a fade
+        self.assertIn("Over I1, first third to last", text)
+        self.assertNotIn("even pace", text)
+
+    def test_no_word_on_pacing_when_the_workout_steps_down(self):
+        clear = self.fell(170)
+
+        def plan(*steps):
+            return {"steps": [{"start_s": a, "end_s": b, "target_w": w} for a, b, w in steps]}
+        down = self.within(clear, workout=plan((0, 110, 170), (110, 230, 150), (230, 290, 90)))
+        self.assertIn("I1 power \u2212", down)
+        self.assertNotIn("even pace", down)
+        # One step for the whole effort, and the Easy step after it that the effort just touches
+        self.assertIn("even pace", self.within(clear, workout=plan((0, 225, 170), (225, 290, 90))))
+        self.assertIn("even pace", self.within(clear, workout=plan((0, 230, None))))  # no target: no step down
+
     def test_a_build_is_not_a_hold(self):
         # A ladder step-up inside one effort: power rises by design.
         o = coach.over_effort(self.strokes([(20, 140, STEADY, 115), (20, 160, STEADY, 115), (20, 180, STEADY, 115)]))
