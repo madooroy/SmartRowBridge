@@ -1465,6 +1465,12 @@ class IntervalCoach:
         """What the screen needs, for status.json."""
         if self.effort is not None and self.last_time is not None and now - self.last_time > GAP_S:
             self._finish(self.last_time)
+        if self.workout is not None and self.workout.started and self.last_time is not None and \
+                self.strokes_total < LEAD_STROKES and now - self.last_time > LEAD_GAP_S:
+            # A stray pull or two started the workout, then nothing: back to waiting for the first
+            # stroke now, so the screens don't count the steps down while the pulley sleeps.
+            from .workout import Player
+            self.workout = Player(self.workout.original)
         last = self.intervals[-1] if self.intervals else None
         out: dict = {
             "mode": "warmup" if not self.ready else "interval" if self.effort else "steady",

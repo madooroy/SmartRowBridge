@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import tempfile
 import unittest
 
@@ -261,6 +262,42 @@ class FolderTest(unittest.TestCase):
         folder.tick(coach, 20)
         self.assertIsNone(coach.workout)
 
+    def test_a_stray_pull_then_quiet_goes_back_to_waiting_without_another_stroke(self):
+        from smartrow_bridge.coach import LEAD_GAP_S, IntervalCoach
+        path = os.path.join(self.dir, "plan.fit")
+        write_fit(path, "Plan", [timed(30, 120), timed(30, 120)])
+        coach, folder = IntervalCoach(), workout.Folder(self.dir)
+        folder.tick(coach, 0)
+        coach.add(self.stroke(10.0, 100, 0))  # the pull that wakes the pulley: starts it
+        folder.tick(coach, 11.0)  # (the file goes to done/ once its workout starts)
+        coach.state(10.0 + LEAD_GAP_S - 1)
+        self.assertTrue(coach.workout.started)  # not yet: it may be the row
+        coach.state(10.0 + LEAD_GAP_S + 1)
+        self.assertFalse(coach.workout.started)  # quiet since: waiting again, no steps counted down
+        coach.state(200.0)  # the pulley asleep a long while: still waiting, still the first step
+        self.assertFalse(coach.workout.started)
+        self.assertEqual(coach.workout.step, 0)
+        coach.add(self.stroke(300.0, 100, 5))  # the real row
+        self.assertTrue(coach.workout.started)
+        self.assertEqual(coach.workout.started_at, 300.0)
+        self.assertEqual(coach.strokes_total, 1)  # the stray pull is not part of the row
+        armed = coach.workout
+        folder.tick(coach, 301.0)
+        self.assertIs(coach.workout, armed)  # the same workout carries on: not armed twice
+        self.assertEqual(list(Path(self.dir).glob("*.fit")), [])
+
+    def test_a_real_row_paused_keeps_its_workout(self):
+        from smartrow_bridge.coach import LEAD_GAP_S, LEAD_STROKES, IntervalCoach
+        path = os.path.join(self.dir, "plan.fit")
+        write_fit(path, "Plan", [timed(600, 120)])
+        coach, folder = IntervalCoach(), workout.Folder(self.dir)
+        folder.tick(coach, 0)
+        for i in range(LEAD_STROKES):
+            coach.add(self.stroke(10.0 + 3 * i, 100, i))
+        coach.state(coach.last_time + LEAD_GAP_S + 5)
+        self.assertTrue(coach.workout.started)
+        self.assertEqual(coach.workout.started_at, 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -293,3 +330,17 @@ class CalibrationWorkoutTest(unittest.TestCase):
         st = p.state(1310.0, 0, 120, 0)
         self.assertEqual((st["step_name"], st["low_w"], st["high_w"]), ("LEGS FIRST", 100, 130))
         self.assertEqual(st["next"]["name"], "USUAL")
+
+    def test_the_pause_drill_row(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import calibration_workout
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "pause.fit")
+            calibration_workout.write(path, drill="pause")
+            w = workout.read_fit(path)
+        self.assertEqual(w.name, "Pause drill row")
+        self.assertEqual([s.name for s in w.steps][1:-1], ["PAUSE", "USUAL"] * 10)
+        self.assertEqual(round(w.total_s / 60), 30)
+        self.assertTrue(all((s.low_pct, s.high_pct, s.spm_low, s.spm_high) == (50, 65, 17, 19) for s in w.steps))
