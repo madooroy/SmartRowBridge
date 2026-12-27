@@ -1065,6 +1065,22 @@ class OverEffortTest(unittest.TestCase):
         from smartrow_bridge import intervals
         self.assertRegex(intervals.effort_line(i), r"finish \u2212\d+% over it")
 
+    def test_a_hard_start_gets_a_pacing_line(self):
+        fell = coach.over_effort(self.strokes([(20, 170, STEADY, 115), (20, 155, STEADY, 115), (20, 150, STEADY, 115)]))
+        even = coach.over_effort(self.strokes([(60, 150, STEADY, 115)]))
+        faded = coach.over_effort(self.strokes([(40, 150, STEADY, 115), (20, 150, FADED, 115)]))  # power held
+
+        def told(*overs):
+            return " ".join(coach.findings([{"index": k + 1, "duration_s": 230, "rating": "good", "finish_pct": 0,
+                                             "power_w": 150, "intensity": "Moderate", "over": o}
+                                            for k, o in enumerate(overs)]))
+        self.assertIn("I1 started harder than it finished (power 12% lower in the last third than in the first): "
+                      "an even pace", told(fell, even))
+        self.assertIn("I1 and I3 started harder than they finished", told(fell, even, fell))
+        self.assertIn("All 5 efforts started harder than they finished", told(*[fell] * 5))
+        self.assertIn("5 of 6 efforts started harder than they finished", told(*[fell] * 5, even))
+        self.assertNotIn("started harder", told(even, faded))
+
     def test_a_build_is_not_a_hold(self):
         # A ladder step-up inside one effort: power rises by design.
         o = coach.over_effort(self.strokes([(20, 140, STEADY, 115), (20, 160, STEADY, 115), (20, 180, STEADY, 115)]))

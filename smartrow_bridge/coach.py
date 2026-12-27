@@ -1720,6 +1720,13 @@ def findings(intervals: list[dict]) -> list[str]:
                 text += f" ({_pct(i['finish_pct'])} against Easy overall)"
             return text
         out.append("Within the effort, first third to last: " + "; ".join(within(i) for i in told) + ".")
+    fast = [i for i in overs if "power fell" in i["over"]["slipped"]]
+    if fast:
+        out.append(f"{_which(fast, n)[0].upper()}{_which(fast, n)[1:]} started harder than "
+                   f"{'it' if len(fast) == 1 else 'they'} finished (power "
+                   f"{_span([-i['over']['change']['power_pct'] for i in fast])} lower in the last third than in the "
+                   f"first): an even pace from the first strokes, and building in the second half if it feels good, "
+                   f"usually gets more out of the whole effort.")
     built = [i for i in overs if i["over"].get("built") and not i.get("no_reference")]
     if built:
         out.append(f"{_names(built)} built from {'its' if len(built) == 1 else 'their'} first third to "
