@@ -171,12 +171,12 @@ def note_for(record: dict) -> dict:
     if record.get("drill"):
         return drill_note(record, started)
     intervals = record.get("intervals") or []
-    faded = sum(1 for i in intervals if i.get("rating") == "short")
+    look = sum(1 for i in intervals if to_look_at(i))
     km = record.get("distance_m", 0) / 1000
     title = f"Row coach: {_clock(record.get('rowing_s', 0))} · {km:.2f} km"
     if intervals:
         title += f" · {len(intervals)} effort{'s' if len(intervals) > 1 else ''}"
-        title += f", {faded} faded" if faded else ", all kept their shape"
+        title += f", {look} to look at" if look else ", all kept their shape"
     lines = [STRAVA_FIRST_LINE, "",
              f"Rowed at {started.strftime('%H:%M')}: {record.get('avg_power_w', 0)} W average, "
              f"Easy rowing {record.get('steady_power_w', 0)} W, {record.get('strokes', 0)} strokes."]
@@ -225,6 +225,14 @@ def activity_name(record: dict) -> str:
     return f"{part} Row" + (": drills" if record.get("drill") else "")
 
 
+def to_look_at(i: dict) -> bool:
+    """Whether the findings flag something in this effort: a faded finish, a late push, a stall after
+    the peak (in the effort, or habitually) or uneven strokes. (An eased finish or shorter strokes are
+    listed in the coach line but don't on their own make an effort one to look at.)"""
+    return bool(i.get("rating") == "short" or i.get("legs_late") or i.get("transition")
+                or i.get("habitual_stall") or i.get("uneven"))
+
+
 def _count(n: int) -> str:
     return {1: "one", 2: "both", 3: "all three"}.get(n, "all of them")
 
@@ -249,7 +257,12 @@ def coach_line(record: dict) -> str:
     unread = [i for i in efforts if i.get("rating") == "unknown"]
     shorter = [i for i in efforts if i.get("length_delta_cm", 0) <= SHORTER_CM]
     notes = []
+    late = [i for i in efforts if i.get("legs_late")]
+    stalled = [i for i in efforts if i.get("transition") or i.get("habitual_stall")]
+    uneven = [i for i in efforts if i.get("uneven")]
     for label, these in (("the finish eased", eased), ("strokes were shorter", shorter),
+                         ("the push came late", late), ("the force stalled after the peak", stalled),
+                         ("strokes were uneven", uneven),
                          ("the finish wasn't read (curves cut off)", unread)):
         if these:
             where = (_count(len(these)) if len(these) == len(efforts) else

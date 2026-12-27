@@ -151,7 +151,12 @@ itself. The copy has the same name and number as the real one, so it is easy to 
 1. **SmartRow app**: forget (remove) the pulley you have paired now, then pair the one that appears as
    **`SmartRow-<number>`**. It shows the same number as before, because the bridge copies the pulley's ID,
    but it is the Pi you are pairing with. From then on it reconnects by itself.
-2. **Peloton** (or another FTMS app): add the rower called **`PiRower`**.
+2. **Peloton** (or another FTMS app): add the rower called **`PiRower`**. Each of the Pi's devices shows only
+   its own services (`SmartRow-<number>` the pulley's copy, `PiRower` the rower, `PiRower HR` heart rate), so
+   an app can't take one for another. If the app sends a Reset, the distance, strokes and time it is sent
+   count from then (the SmartRow app and the coach keep the pulley's own); if the pulley starts over while
+   the app is following (woken again after a rest, or a new SmartRow workout), they carry on instead of
+   jumping back to 0.
 
 The real pulley no longer shows up in the apps while the bridge is running: the bridge is holding its
 connection, so the only `SmartRow-<number>` you can see is the Pi's copy.
@@ -524,7 +529,9 @@ it where the browser has no share sheet.
 With a [heart rate strap connected to the bridge](#optional-heart-rate-strap) the summary also has heart rate:
 average and maximum, each interval's peak and how far it dropped in the minute after, and the drift of heart
 rate against power through the steady rowing (more beats for the same watts later in the session: fatigue,
-heat or not enough fuel). A session rowed before the coach was on can be added from its SmartRow CSV export,
+heat or not enough fuel). The drift (aerobic decoupling) is given only after at least 20 minutes of steady
+rowing past the warm-up, with how many minutes it covers, and read with TrainingPeaks' bands: under 5 %,
+5–10 %, over 10 %. A session rowed before the coach was on can be added from its SmartRow CSV export,
 heart rate included: `sudo python3 tools/coach_replay.py --save /var/lib/smartrow-bridge/sessions SESSION.csv`.
 
 **Progress.** From the summary, **Progress** shows the saved sessions over the last 4 or 12 weeks, 6 months or
@@ -621,13 +628,13 @@ sport settings), read once each time the bridge starts (so after changing it the
 |---|---|---|
 | `SRB_COACH_START_PCT` | `20` | An interval is at least this % above your steady power (and 15 W) |
 | `SRB_COACH_MAX_MIN` | `5` | Longest effort, in minutes, to count as an interval; longer is a new Easy pace (only without an FTP: with one there is no limit) |
-| `SRB_COACH_FTP` | empty: from intervals.icu | Your rowing FTP in watts (the middle of Challenging). With it, intensities are labelled by % of FTP, and an effort is Moderate or harder (67 % and up) with no time limit. Empty: read from intervals.icu (Settings, Rowing, indoor FTP if set) each time the bridge starts, once [uploads](#optional-uploads-to-intervalsicu-and-strava) are set up; `off`: none |
+| `SRB_COACH_FTP` | empty: from intervals.icu | Your rowing FTP in watts (the middle of Challenging). With it, intensities are labelled by % of FTP, and an effort is Moderate or harder (67 % and up) with no time limit. Empty: read from intervals.icu (Settings, Rowing, indoor FTP if set) each time the bridge starts, once [uploads](#optional-uploads-to-intervalsicu-and-strava) are set up (if it arrives during a row, it is used from the next session, so the bands don't move mid-row); `off`: none |
 | `SRB_COACH_W_PRIME` | empty: from intervals.icu | Your rowing W′ (J, or kJ under 1000): the work you can do above your FTP, taken as CP. With it the session card draws W′bal (Skiba’s model) and the summary says how low it went. Empty: read from intervals.icu (Settings, Rowing, W′) with the FTP; `off`: none |
 | `SRB_COACH_SENSITIVITY` | `normal` | How readily the cues speak up: `low`, `normal` or `high` |
 | `SRB_SESSION_DIR` | `/var/lib/smartrow-bridge/sessions` | Where session summaries are saved; `off` disables |
 | `SRB_HEART_RATE`, `SRB_HEART_RATE_TO_FITNESS` | `off`, `0` | [Heart rate strap](#optional-heart-rate-strap) read by the bridge, and whether it also goes to the fitness app (off: Peloton ignored the rowing data with it) |
 | `SRB_HEART_RATE_SENSOR`, `SRB_HEART_RATE_SENSOR_NAME` | `0`, `PiRower HR` | `1` = also appear as a heart-rate monitor relaying the strap, for the fitness app to pair [instead of the strap](#optional-heart-rate-strap) |
-| `SRB_SEAT_SENSOR` | `auto` | [Seat sensor](#optional-seat-sensor-tf-luna-lidar): `auto` (any USB serial device sending TF-Luna readings), `off`, or a port such as `/dev/ttyUSB0` |
+| `SRB_SEAT_SENSOR` | `auto` | [Seat sensor](#optional-seat-sensor-tf-luna-lidar): `auto` (a USB-to-serial adapter of the kinds a TF-Luna is wired to, CH340, CP210x, FTDI or PL2303, sending TF-Luna readings; no other serial device is opened), `off`, or a port such as `/dev/ttyUSB0` (used whatever it is) |
 | `SRB_INTERVALS_KEY_FILE`, `SRB_INTERVALS_UPLOAD` | `/etc/smartrow-bridge/intervals.key`, `activity` | intervals.icu API key (`tools/setup_intervals.sh`); upload the session as an `activity`, a calendar `note`, or `off` |
 | `SRB_STRAVA_FILE`, `SRB_STRAVA_SPORT_TYPE` | `/etc/smartrow-bridge/strava.json`, `Rowing` | Strava authorization (`tools/setup_strava.sh`); activity type `Rowing` or `VirtualRow` |
 
@@ -759,7 +766,11 @@ the adapter's 5V, pin 2 (RXD) to TXD, pin 3 (TXD) to RXD, pin 4 (GND) to GND; le
 unconnected (CFG open = serial).
 
 Nothing to set: with the coach's session saving on, the bridge looks for it by itself (`SRB_SEAT_SENSOR=auto`)
-and logs `Seat sensor: TF-Luna lidar on /dev/ttyUSB0`. It can be plugged in or out at any time. Each
+and logs `Seat sensor: TF-Luna lidar on /dev/ttyUSB0`. It can be plugged in or out at any time. Only
+USB-to-serial adapters of the kinds a TF-Luna is wired to are tried (CH340, CP210x, FTDI, PL2303), opened
+with DTR and RTS low, so a rower's own monitor, an ANT+ stick or a board that resets on open is left alone.
+If the readings stop without an error (a USB link can stall, e.g. on a long active cable), the port is
+reopened after a second. Each
 session's readings are saved beside its strokes as `<id>.seat.csv` (`t` in seconds from the first stroke, as
 in the strokes file, then `cm` and `strength`; strength under 100 is unreliable); the newest 100 are kept.
 The readings are timed on the Pi with the same clock as the strokes, so seat position lines up with the

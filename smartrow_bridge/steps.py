@@ -197,6 +197,8 @@ def wbal_findings(w: dict | None) -> list[str]:
         return []
     kj = w["w_prime"] / 1000
     if w["min_pct"] >= 95:
-        return [f"W′bal stayed full (W′ {kj:.1f} kJ): hardly any rowing above threshold."]
+        return [f"W′bal stayed full (W′ {kj:.1f} kJ): hardly any rowing above threshold. An estimate: your FTP "
+                f"stands in for CP."]
     return [f"W′bal (W′ {kj:.1f} kJ) fell to {w['min_pct']}% at {_clock(w['min_at_s'])} "
-            f"and ended at {w['end_pct']}%."]
+            f"and ended at {w['end_pct']}%. An estimate: your FTP stands in for CP (usually a little higher), "
+            f"so it empties a little sooner than it would."]

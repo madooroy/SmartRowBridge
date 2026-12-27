@@ -64,11 +64,13 @@ class Bridge:
         self.coach: coach.IntervalCoach | None = None
         if cfg.coach and cfg.status_file.lower() != "off":
             saved = cfg.session_dir.lower() != "off"
+            # The last session's fresh Easy stroke for each new coach session: read ahead between rows
+            # (sessions.ReferenceCache), so starting a session doesn't read every saved one on the loop.
+            self.reference = sessions.ReferenceCache(cfg.session_dir, coach.FRESH_MAX_AGE_DAYS) if saved else None
             self.coach = coach.IntervalCoach(coach.CoachSettings(
                 start_pct=cfg.coach_start_pct, max_effort_s=cfg.coach_max_min * 60,
                 sensitivity=cfg.coach_sensitivity), ftp=_fixed_ftp(cfg.coach_ftp),
-                reference=(lambda: sessions.latest_fresh_easy(cfg.session_dir, max_age_days=coach.FRESH_MAX_AGE_DAYS))
-                if saved else None)
+                reference=self.reference.get if saved else None)
             self.coach.w_prime = w_prime_joules(cfg.coach_w_prime)
             self.parser.on_stroke = self._stroke
             self.parser.on_curve = self._curve
@@ -284,6 +286,20 @@ class Bridge:
             drill=self.recorder.drill_on() if self.recorder else False,
         )
 
+    def _read_ahead(self) -> None:
+        """Refresh the reference cache in a thread (kept until done)."""
+        ref = getattr(self, "reference", None)
+        if ref is None or getattr(self, "_read_ahead_task", None) is not None and not self._read_ahead_task.done():
+            return
+
+        async def run():
+            try:
+                await asyncio.to_thread(ref.refresh)
+            except Exception:  # noqa: BLE001 - the coach reads it itself at the next session if need be
+                log.exception("Reading the saved sessions ahead failed")
+
+        self._read_ahead_task = asyncio.get_running_loop().create_task(run())
+
     def _handle_request(self) -> None:
         """Requests from the screen (status.send_request): "finish" = button Y, you're done."""
         request = status.take_request(self.cfg.status_file)
@@ -362,7 +378,8 @@ class Bridge:
                 failed = True
             if self.recorder is not None:
                 try:
-                    self.recorder.update(self.parser.metrics)
+                    if self.recorder.update(self.parser.metrics) is not None and self.recorder.completed():
+                        self._read_ahead()  # rowing has stopped: the next session's reference, in a thread
                 except Exception:  # noqa: BLE001 - nor may the session summary
                     log.exception("Session summary failed")
             if self.seat_writer is not None:
@@ -417,17 +434,19 @@ class Bridge:
                 await asyncio.sleep(wait)
                 continue
             if settings.get("w_prime") and self.cfg.coach_w_prime.strip() == "":
-                self.coach.w_prime = settings["w_prime"]
-                log.info("Rowing W' from intervals.icu: %.1f kJ", settings["w_prime"] / 1000)
+                now = self.coach.set_ftp(None, settings["w_prime"])
+                log.info("Rowing W' from intervals.icu: %.1f kJ%s", settings["w_prime"] / 1000,
+                         "" if now else " (from the next session: a row is under way)")
             if settings.get("hr_zones"):
                 self.coach.hr_zones = {**settings["hr_zones"], "max_hr": settings.get("max_hr")}
                 log.info("Heart-rate zones from intervals.icu: %s bpm", "/".join(map(str, settings["hr_zones"]["tops"])))
             if not read_ftp:
                 return
             if ftp:
-                log.info("Rowing FTP from intervals.icu: %.0f W (efforts from %.0f W)", ftp,
-                         ftp * self.coach.settings.ftp_floor_pct / 100)
-                self.coach.ftp = ftp
+                now = self.coach.set_ftp(ftp)
+                log.info("Rowing FTP from intervals.icu: %.0f W (efforts from %.0f W)%s", ftp,
+                         ftp * self.coach.settings.ftp_floor_pct / 100,
+                         "" if now else "; used from the next session, as a row is under way")
             else:
                 log.info("No rowing FTP set on intervals.icu: the coach works without one")
             return

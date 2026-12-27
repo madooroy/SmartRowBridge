@@ -143,6 +143,10 @@ class SessionRecorder:
             return None
         return self._id
 
+    def completed(self) -> bool:
+        """Whether the last write saved the session as complete (rowing has stopped)."""
+        return bool(self._written and self._written[1])
+
     def current(self) -> tuple[str, float] | None:
         """The session being recorded: (id, monotonic time of its first stroke, the strokes file's t = 0),
         or None before it is saved (fewer than MIN_STROKES strokes) or after it is discarded."""
@@ -422,6 +426,42 @@ def list_sessions(directory: str) -> list[dict]:
             "drill": bool(record.get("drill")),
         })
     return out
+
+
+class ReferenceCache:
+    """latest_fresh_easy, read ahead in a thread between rows (refresh), so a new coach session
+    doesn't read every saved session on the event loop when it starts. get() returns the copy while
+    the saved sessions are as they were when it was read (by the newest file's name and time, which
+    costs a directory listing, not a read), else reads them itself, as before."""
+
+    def __init__(self, directory: str, max_age_days: float) -> None:
+        self.directory, self.max_age_days = directory, max_age_days
+        self._lock = threading.Lock()
+        self._key: tuple | None = None
+        self._value: dict | None = None
+
+    def _state(self) -> tuple:
+        files = sorted(p for p in Path(self.directory).glob("*.json") if ID_PATTERN.match(p.stem))
+        if not files:
+            return ()
+        try:
+            return (len(files), files[-1].name, files[-1].stat().st_mtime_ns)
+        except OSError:
+            return (len(files), files[-1].name, 0)
+
+    def refresh(self) -> dict | None:
+        key = self._state()
+        value = latest_fresh_easy(self.directory, max_age_days=self.max_age_days)
+        with self._lock:
+            self._key, self._value = key, value
+        return value
+
+    def get(self) -> dict | None:
+        with self._lock:
+            key, value = self._key, self._value
+        if key is not None and key == self._state():
+            return value
+        return self.refresh()
 
 
 def latest_fresh_easy(directory: str, now: float | None = None, max_age_days: float = 30) -> dict | None:

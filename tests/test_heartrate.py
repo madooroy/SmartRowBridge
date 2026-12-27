@@ -137,6 +137,21 @@ class CoachHeartRateTest(unittest.TestCase):
         self.assertGreater(summary["heart_rate"]["drift_pct"], 5)
         self.assertIn("more heartbeats per watt", " ".join(summary["findings"]))
 
+    def test_drift_needs_twenty_minutes_of_steady_rowing(self):
+        short = HeartRateRower(drift_per_stroke=0.03)
+        short.row(400, 110)  # ~20 min, half of it warm-up: too short for decoupling to mean much
+        hr = short.coach.session_summary()["heart_rate"]
+        self.assertIsNone(hr["drift_pct"])
+        self.assertIsNone(hr["drift_min"])
+        self.assertNotIn("heartbeats per watt", " ".join(short.coach.session_summary()["findings"]))
+        long = HeartRateRower(drift_per_stroke=0.05)
+        long.row(800, 110)
+        summary = long.coach.session_summary()
+        self.assertGreaterEqual(summary["heart_rate"]["drift_min"], 20)
+        text = " ".join(summary["findings"])
+        self.assertIn(f"over {summary['heart_rate']['drift_min']} minutes of steady rowing", text)
+        self.assertIn("over 10%" if summary["heart_rate"]["drift_pct"] > 10 else "5-10%", text)
+
     def test_recovery_left_out_when_the_next_effort_starts(self):
         r = HeartRateRower()
         r.row(100, 110)

@@ -58,7 +58,9 @@ class FindingsTest(unittest.TestCase):
     def test_faded_finish(self):
         iv = [{"index": 1, "rating": "short", "finish_pct": -15, "duration_s": 120, "length_delta_cm": 0,
                "fade_pct": 0}]
-        self.assertIn("The finish faded in I1: \u221215% against your usual at that intensity.", coach.findings(iv))
+        self.assertTrue(any(f.startswith("The finish faded in I1: \u221215% against your usual at that intensity.")
+                            for f in coach.findings(iv)))
+        self.assertTrue(any("not that the peak should come later" in f for f in coach.findings(iv)))
 
     def test_legs_and_fade(self):
         iv = [{"index": 1, "rating": "good", "finish_pct": 8, "duration_s": 120, "length_delta_cm": 0,
@@ -520,3 +522,55 @@ class UsualStallTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(sessions.usual_stall(d))
+
+
+class ReferenceCacheTest(unittest.TestCase):
+    def test_read_ahead_used_while_nothing_changed(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = tmp.name
+        calls = []
+        real = sessions.latest_fresh_easy
+
+        def counting(*a, **kw):
+            calls.append(1)
+            return real(*a, **kw)
+
+        with mock.patch.object(sessions, "latest_fresh_easy", counting):
+            cache = sessions.ReferenceCache(d, 30)
+            self.assertIsNone(cache.get())  # nothing saved: read once
+            self.assertIsNone(cache.get())  # nothing changed: the copy
+            self.assertEqual(len(calls), 1)
+            sessions.save(d, {"id": "2026-12-26T0700", "started_at": 1.0})
+            cache.get()  # a session saved since: read again
+            self.assertEqual(len(calls), 2)
+            cache.refresh()  # read ahead (the bridge does this in a thread once rowing has stopped)
+            cache.get()
+            self.assertEqual(len(calls), 3)
+
+
+class CoachFtpTest(unittest.TestCase):
+    def test_an_ftp_arriving_mid_row_waits_for_the_next_session(self):
+        from tests.test_coach import STEADY
+        r = Rower()
+        self.assertTrue(r.coach.set_ftp(200))  # before the first stroke: at once
+        self.assertEqual(r.coach.ftp, 200)
+        r.row(30, 110, STEADY, 115)
+        w_before = r.coach.w_prime
+        self.assertFalse(r.coach.set_ftp(180, 12000))  # mid-row: kept
+        self.assertEqual((r.coach.ftp, r.coach.w_prime), (200, w_before))
+        r.coach.reset()  # the next session
+        self.assertEqual((r.coach.ftp, r.coach.w_prime), (180, 12000))
+
+
+class ForcePointsTest(unittest.TestCase):
+    def test_kleshnev_points(self):
+        curve = [0, 100, 300, 500, 600, 640, 600, 500, 400, 300, 200, 100] + [0] * 12
+        fp = coach.force_points(curve)
+        self.assertEqual(fp, {"a30": 13.3, "a70": 24.9, "d70": 31.6, "d30": 8.4})
+        self.assertIsNone(coach.force_points([]))
+        self.assertIsNone(coach.force_points([0] * 24))
+        self.assertIsNone(coach.force_points([300] * 24))  # cut off: the end of the drive is missing
+        # a quicker build reaches 70 % sooner
+        quick = [0, 400, 600, 640, 620, 600, 560, 500, 400, 300, 200, 100] + [0] * 12
+        self.assertLess(coach.force_points(quick)["a70"], fp["a70"])

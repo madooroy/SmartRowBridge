@@ -60,8 +60,9 @@ Calibrated on six real sessions (2,952 strokes, 15 efforts):
   the single-number measures moved, and averaged curves smooth it away, so it is counted stroke
   by stroke. Over five sessions it sat at the same place every day (about 70 cm of handle travel,
   85-90 % of peak force): on 3-6 % of Easy strokes, and up to 46 % of an effort's (Oct 29, I5).
-  Coaching sources put dips like this at a handover (legs to back, or back to arms) and advise
-  letting the phases overlap. The pulley reports force in 16 N steps, which is coarse here: the drops
+  Coaching sources put dips like this at a handover (legs to back, or back to arms); the advice
+  (docs/form-targets.md, drive order) is legs first, the body starting to open as the legs are
+  nearly straight, arms last: a small overlap, not opening early. The pulley reports force in 16 N steps, which is coarse here: the drops
   around a stall are two or three steps. Checked against each stroke's own smooth fit (a degree-4
   polynomial, rounded to 16 N): in efforts that finds 0-4 % stalls against 9-46 % in the real strokes,
   so those are real; in Easy rowing (less force, so coarser steps) 7 % against 6 % real, rounding
@@ -331,6 +332,40 @@ def peak_position(force: list[int] | list[float]) -> float:
         return 0.0
     near = [i for i, f in enumerate(force) if f >= 0.9 * top]
     return sum(near) / len(near) / max(1, drive_end(force)) * 100
+
+
+def force_points(force: list[int] | list[float]) -> dict | None:
+    """Kleshnev's force-curve points (The Biomechanics of Rowing, 2nd ed., 2.5.2, as Oarlink uses them):
+    how far into the drive the force first reaches 30 % and 70 % of its peak (a30, a70), and how much
+    of the drive is left after it last falls below 70 % and 30 % (d70, d30), each as % of the stroke's
+    own drive (0 = the catch, the drive's end at drive_end), between samples by straight lines.
+    Collected only: his figures come from boats, so no verdict. None for a cut-off curve or no force."""
+    top = max(force) if force else 0
+    if top <= 0 or cut_off(force):
+        return None
+    end = drive_end(force)
+    if end < 2:
+        return None
+    f = [float(x) for x in force[:end + 1]]
+
+    def rise(level: float) -> float:
+        for i, v in enumerate(f):
+            if v >= level:
+                if i == 0:
+                    return 0.0
+                return (i - 1 + (level - f[i - 1]) / (v - f[i - 1])) / end * 100
+        return 100.0
+
+    def fall(level: float) -> float:
+        for i in range(len(f) - 1, -1, -1):
+            if f[i] >= level:
+                if i == len(f) - 1:
+                    return 0.0
+                return (end - (i + (f[i] - level) / (f[i] - f[i + 1]))) / end * 100
+        return 100.0
+
+    return {"a30": round(rise(0.3 * top), 1), "a70": round(rise(0.7 * top), 1),
+            "d70": round(fall(0.7 * top), 1), "d30": round(fall(0.3 * top), 1)}
 
 
 def peak_stats(strokes) -> tuple[float, float]:
@@ -664,6 +699,8 @@ class IntervalSummary:
             if self.first_third_back_share else 0,
             "curve": [round(v) for v in self.curve],
             "steady_curve": [round(v) for v in self.steady_curve],
+            "force_points": force_points(self.curve),  # Kleshnev's A30/A70/D70/D30, collected only
+            "steady_force_points": force_points(self.steady_curve),
             "over": self.over,
         }
 
@@ -755,7 +792,29 @@ class IntervalCoach:
         """Without an FTP, longer is taken for a new steady pace; with one, efforts have no limit."""
         return float("inf") if self.ftp else self.settings.max_effort_s
 
+    def set_ftp(self, ftp: float | None, w_prime: float | None = None) -> bool:
+        """An FTP (and W') read while the bridge runs (intervals.icu). Used at once before the first
+        stroke; arriving mid-row, kept for the next session, so the intensity bands and where an
+        effort starts don't move under the rower. Returns whether it applies now."""
+        if self.strokes_total:
+            if ftp:
+                self._pending_ftp = ftp
+            if w_prime:
+                self._pending_w_prime = w_prime
+            return False
+        if ftp:
+            self.ftp = ftp
+        if w_prime:
+            self.w_prime = w_prime
+        return True
+
     def reset(self) -> None:
+        pending_ftp, pending_w = getattr(self, "_pending_ftp", None), getattr(self, "_pending_w_prime", None)
+        if pending_ftp:
+            self.ftp = pending_ftp
+        if pending_w:
+            self.w_prime = pending_w
+        self._pending_ftp = self._pending_w_prime = None
         if self.workout is not None and self.workout.started:
             if self.strokes_total < LEAD_STROKES:  # a stray pull or two started it: wait for the real row
                 from .workout import Player
@@ -1613,7 +1672,8 @@ def findings(intervals: list[dict]) -> list[str]:
     if faded:
         lo, hi = min(i["finish_pct"] for i in faded), max(i["finish_pct"] for i in faded)
         span = _pct(lo) if lo == hi else f"{_pct(hi)} to {_pct(lo)}"
-        out.append(f"The finish faded in {_which(faded, n)}: {span} against your usual at that intensity.")
+        out.append(f"The finish faded in {_which(faded, n)}: {span} against your usual at that intensity. (The finish "
+                   f"says whether the end of the drive held up, not that the peak should come later.)")
     if ok:
         if len(ok) <= 4:
             pcts = ", ".join(_pct(i["finish_pct"]) for i in ok)
@@ -1682,7 +1742,8 @@ def findings(intervals: list[dict]) -> list[str]:
     legs = [i for i in intervals if i.get("legs_late")]
     if legs:
         out.append(f"The push came later in the drive than in Easy rowing in {_which(legs, n)}. The curve can't say "
-                   f"why (an early arm pull and a slow push off the catch look alike); a video of an effort can.")
+                   f"why (an early arm pull, the body opening early, and a slow or soft push off the catch look "
+                   f"alike); a video of an effort can.")
 
     uneven = [i for i in intervals if i.get("uneven")]
     if len(uneven) > 3:
@@ -1706,14 +1767,15 @@ def findings(intervals: list[dict]) -> list[str]:
         out.append(f"The force stalled just after the peak (about {cm} cm into the drive) in {_which(stalled, n)} "
                    f"({pcts} of strokes): a break in the handover after the peak. The curve can't say which one; "
                    f"keeping the arms relaxed until the swing is nearly done tells legs-to-back from back-to-arms, "
-                   f"and a video shows it.")
+                   f"and a video shows it. The order to aim for: legs first, the body starting to open as the legs "
+                   f"are nearly straight, arms last.")
     habitual = [i for i in intervals if i.get("habitual_stall")]
     if habitual:
         out.append(f"A stall just after the peak on many strokes in {_which(habitual, n)} "
                    f"({_span([i['stall_pct'] for i in habitual])}), as in the Easy rowing between them "
                    f"({_span([i.get('steady_stall_pct', 0) for i in habitual])}): part of the stroke itself, not "
-                   f"something the efforts brought on. Let legs, back and arms flow into each other; a video "
-                   f"shows where the handover hesitates.")
+                   f"something the efforts brought on. Legs first, the body starting to open as the legs are "
+                   f"nearly straight (not before), arms last; a video shows where the handover hesitates.")
     small = [i for i in intervals if i.get("small_stall")]
 
     def stall_thirds(i):
@@ -1774,6 +1836,13 @@ HR_PEAK_AFTER_S = 30.0  # heart rate peaks a little after an effort ends
 HR_RECOVERY_S = 60.0  # recovery: the drop this long after the peak
 HR_MIN_COVERAGE = 0.5  # share of strokes with a reading before heart rate is reported
 DRIFT_MIN_POINTS = 40  # steady strokes needed in each half for the drift
+# ... and at least this long steady (after the warm-up): heart-rate drift against power (aerobic
+# decoupling, Pw:Hr) is meant for a long steady aerobic stretch; with a few minutes it says little.
+# Bands as TrainingPeaks gives them (Joe Friel): under 5 % strong aerobic endurance at that intensity,
+# 5-10 % some limit or fatigue, over 10 % likely above the aerobic threshold or beyond the endurance
+# to hold it (trainingpeaks.com/blog/aerobic-endurance-and-decoupling).
+DRIFT_MIN_STEADY_S = 1200.0
+DRIFT_GAP_S = 10.0  # readings further apart than this don't add to the steady time
 DRIFT_SKIP_S = 600.0  # heart rate is still climbing during the warm-up: left out of the drift
 
 
@@ -1881,7 +1950,8 @@ def heart_rate_summary(trace: list[tuple[float, int, float]], intervals: list[In
               and not any(t0 - 5 <= t <= t1 + 90 for t0, t1 in windows)]
     settled = [x for x in steady if x[0] >= trace[0][0] + DRIFT_SKIP_S]
     drift = None
-    if len(settled) >= 2 * DRIFT_MIN_POINTS:
+    steady_s = sum(b[0] - a[0] for a, b in zip(settled, settled[1:]) if b[0] - a[0] <= DRIFT_GAP_S)
+    if len(settled) >= 2 * DRIFT_MIN_POINTS and steady_s >= DRIFT_MIN_STEADY_S:
         half = len(settled) // 2
 
         def per_beat(points):
@@ -1896,6 +1966,7 @@ def heart_rate_summary(trace: list[tuple[float, int, float]], intervals: list[In
         "steady_avg": round(sum(hr for _, hr, _ in steady) / len(steady)) if steady else None,
         "watts_per_beat": round(sum(p for *_, p in steady) / sum(hr for _, hr, _ in steady), 3) if steady else None,
         "drift_pct": drift,
+        "drift_min": round(steady_s / 60) if drift is not None else None,  # steady minutes it was worked out over
         "intervals": per_interval,
     }
 
@@ -2018,9 +2089,14 @@ def heart_rate_findings(hr: dict | None, intervals: list[dict]) -> list[str]:
                    f"(most: {best} after I{k}).")
     if hr.get("drift_pct") is not None:
         d = hr["drift_pct"]
-        if d <= 5:
-            out.append(f"Heart rate stayed in step with power through the Easy rowing (drift {_pct(round(d))}).")
+        over = f", over {hr['drift_min']} minutes of steady rowing" if hr.get("drift_min") else ""
+        if d < 5:
+            out.append(f"Heart rate stayed in step with power through the Easy rowing{over} (drift {_pct(round(d))}; "
+                       f"under 5% is a sign of good aerobic endurance at that intensity).")
+        elif d <= 10:
+            out.append(f"Steady rowing took {d:.0f}% more heartbeats per watt in the second half than the first{over} "
+                       f"(5-10%: some fatigue, heat or not enough fuel; under 5% is the aim).")
         else:
-            out.append(f"Steady rowing took {d:.0f}% more heartbeats per watt in the second half than the first "
-                       f"(under 5% is typical): fatigue, heat or not enough fuel.")
+            out.append(f"Steady rowing took {d:.0f}% more heartbeats per watt in the second half than the first{over} "
+                       f"(over 10%: likely above the aerobic threshold for that long, or fatigue, heat or fuel).")
     return out
