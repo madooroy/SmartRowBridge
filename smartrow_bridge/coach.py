@@ -869,9 +869,10 @@ class IntervalCoach:
         # (time, distance, power, spm, heart rate, length, force curve, drive_s, flag_drive_s, flag_recovery_s,
         #  flag_on_t, flag_off_t, catch_t, legs_flat_t, knees_before_t, flag_on_prev_t, flag_off_prev_t):
         #  catch/legs/knees from the seat sensor (phases.py; 0 = none), knees_before_t being the knees rise in
-        #  the recovery before this catch; the *_prev_t the pulley records just before each flag change
+        #  the recovery before this catch; the *_prev_t the pulley records just before each flag change;
+        #  then seat_peak_v (cm/s) and seat_peak_t: the seat's top speed in the drive and when (0 = none)
         self.stroke_log: list[tuple[float, int, float, float, int, int, tuple[int, ...], float, float, float,
-                                    float, float, float, float, float, float, float]] = []
+                                    float, float, float, float, float, float, float, float, float]] = []
 
     # ------------------------------------------------------------ reference
 
@@ -980,7 +981,8 @@ class IntervalCoach:
                                 s.flag_drive_s, s.flag_recovery_s, s.flag_on_t, s.flag_off_t,
                                 events["catch"] if events else 0.0, events["legs"] if events else 0.0,
                                 (events["knees_before"] or 0.0) if events else 0.0,
-                                s.flag_on_prev_t, s.flag_off_prev_t))
+                                s.flag_on_prev_t, s.flag_off_prev_t,
+                                events["peak_v"] if events else 0.0, events["peak_t"] if events else 0.0))
         self.recent.append(s)
         if self.workout is not None:
             if not self.workout.started:

@@ -82,6 +82,25 @@ class PhasesTest(unittest.TestCase):
             slope = sum((ts[j] - mt) * (cms[j] - mc) for j in near) / sum((ts[j] - mt) ** 2 for j in near)
             self.assertAlmostEqual(phases._speed(ts, cms, k), slope, places=9)
 
+    def test_the_seats_top_speed_in_the_drive(self):
+        plan = stroke_plan(n=6)
+        readings, prev = seat_readings(plan), None
+        for s in plan:
+            ev = phases.stroke_events(readings, s["on"], s["off"], prev, None)
+            prev = s["off"]
+            # the seat follows a cosine from front to back: fastest halfway, pi / 2 times its mean speed
+            took = s["flat"] - s["catch"]
+            self.assertAlmostEqual(ev["peak_t"], s["catch"] + took / 2, delta=0.05)
+            fastest = math.pi / 2 * (FRONT - BACK) / took
+            self.assertAlmostEqual(ev["peak_v"], fastest, delta=0.12 * fastest)  # whole-centimetre readings
+        # a sensor that stalls for a moment: the few readings beside the gap don't make a top speed
+        s = plan[2]
+        for start in (0.2, 0.3, 0.4, 0.5):
+            gap = s["catch"] + start
+            kept = [r for r in readings if not gap < r[0] < gap + 0.1]
+            ev = phases.stroke_events(kept, s["on"], s["off"], plan[1]["off"], None)
+            self.assertLess(ev["peak_v"], 1.5 * fastest)
+
     def test_a_pulley_without_the_drive_flag(self):
         plan = stroke_plan(n=90)
         rows = log_rows([{**s, "on": 0.0} for s in plan], seat_readings(plan))

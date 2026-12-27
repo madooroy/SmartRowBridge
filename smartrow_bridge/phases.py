@@ -42,6 +42,7 @@ V_LO, V_HI = 20.0, 60.0  # cm/s: the speed rising (or falling) through this rang
 STILL_CMS = 6.0  # cm/s: slower than this the seat is still; a start is never placed before the last such
 #                  reading (nor a stop after the first): a slide that never reaches V_HI bends the line
 MAX_BACK_S = 0.4  # ... at most this far from where it reached V_LO
+PEAK_BAND = 0.9  # the seat's top speed is placed amid the readings at this share of it or more
 REST_BAND_CM = 1.5  # where the seat rests: the median of the readings within this of its extreme
 MIN_TRAVEL_CM = 15.0  # less seat travel than this (arms-only drills, a pause): no phases
 DRIVE_AT_MOST_S = 2.0  # without the load: the drive began at most this long before the finish
@@ -54,6 +55,7 @@ SAME_FINISH_S = 0.15  # the previous row's finish must match this stroke's own (
 
 # Stroke-log row positions (coach.IntervalCoach.stroke_log)
 I_SPM, I_FLAG_RECOVERY, I_FLAG_ON, I_FLAG_OFF, I_CATCH, I_LEGS, I_KNEES = 3, 9, 10, 11, 12, 13, 14
+I_PEAK_V, I_PEAK_T = 17, 18  # the seat's top speed in the drive (cm/s) and when (0 = none)
 
 
 def _smooth(cms: Sequence[float]) -> list[float]:
@@ -103,6 +105,13 @@ def _speed(ts: list[float], cms: list[float], k: int) -> float:
     mc = sum(cms[j] for j in idx) / len(idx)
     den = sum((ts[j] - mt) ** 2 for j in idx)
     return sum((ts[j] - mt) * (cms[j] - mc) for j in idx) / den if den else 0.0
+
+
+def _seen_around(ts: Sequence[float], k: int) -> bool:
+    """Whether there are readings well to both sides of k to take its speed from: beside a gap a few whole
+    centimetres in as many hundredths of a second say little."""
+    a, b = bisect_left(ts, ts[k] - SPEED_S), bisect_left(ts, ts[k] + SPEED_S)
+    return min(ts[k] - ts[a], ts[b - 1] - ts[k]) >= 0.7 * SPEED_S
 
 
 def _cross_time(ts: list[float], cms: list[float], k: int, level: float) -> float:
@@ -170,7 +179,8 @@ def look_from(flag_on: float, flag_off: float, prev_off: float | None) -> float:
 
 def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_off: float,
                   prev_off: float | None, prev_legs: float | None) -> dict | None:
-    """{"catch", "legs", "knees_before"} for one stroke (clock times), or None.
+    """{"catch", "legs", "knees_before", "peak_v", "peak_t"} for one stroke (clock times; peak_v the
+    seat's top speed in the drive, cm/s, reached at peak_t), or None.
 
     readings: (time, cm from the lidar) covering at least prev_off to flag_off + AFTER_OFF_S. The
     lidar is behind the rower, so the seat at the front (the catch) is the largest distance. Each
@@ -202,6 +212,13 @@ def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_
     if j is None or j == 0:
         return None
     legs = _from_crossing(ts, cms, j, back + CROSS_CM, leaving=False)
+    # The seat's top speed in the drive (it moves toward the lidar: cm falling). The readings are whole
+    # centimetres, so the top is flat and noisy: its time is the middle of the readings near it.
+    drive = [(ts[i], -_speed(ts, cms, i)) for i in range(k, j + 1)
+             if catch <= ts[i] <= legs and _seen_around(ts, i)]
+    peak_v = max((v for _, v in drive), default=0.0)
+    top = [(t, v) for t, v in drive if v >= PEAK_BAND * peak_v] if peak_v > 0 else []
+    peak_t = sum(t * v for t, v in top) / sum(v for _, v in top) if top else 0.0
     knees = None
     if prev_legs is not None and prev_off is not None and prev_legs < catch:
         w3 = _window(readings, prev_legs, catch)
@@ -215,7 +232,7 @@ def stroke_events(readings: Sequence[tuple[float, float]], flag_on: float, flag_
                 t = _from_crossing(ts3, cms3, ups[-1], rest + CROSS_CM, leaving=True)
                 if t > prev_off - 0.3:
                     knees = t
-    return {"catch": catch, "legs": legs, "knees_before": knees}
+    return {"catch": catch, "legs": legs, "knees_before": knees, "peak_v": peak_v, "peak_t": peak_t}
 
 
 def previous_finish(prev: Sequence | None, row: Sequence) -> float | None:
