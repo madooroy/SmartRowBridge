@@ -85,7 +85,9 @@ COUNT=$(git_ rev-list --count "$OLD..$NEW")
 # A bridge stopped on purpose stays stopped (install.sh restarts only a running one), so there is
 # nothing to check afterwards.
 WAS_RUNNING=no
-systemctl is-active --quiet smartrow-bridge && WAS_RUNNING=yes
+case $(systemctl is-active smartrow-bridge 2>/dev/null) in
+    active|activating|reloading) WAS_RUNNING=yes ;;  # activating: waiting to restart after a crash
+esac
 checked() { [[ $WAS_RUNNING == no ]] || bridge_ok; }
 
 say running install "Downloaded $COUNT change(s). Installing…"
@@ -107,7 +109,11 @@ fi
 say running rollback "$why, so the previous version is being put back…"
 if git_ reset --keep "$OLD" >> "$LOG" 2>&1 && install_ && checked; then
     NEW=$OLD
-    say rolled_back done "$why, so the previous version is back and running. Nothing to do; details in $LOG."
+    if [[ $WAS_RUNNING == yes ]]; then
+        say rolled_back done "$why, so the previous version is back and running. Nothing to do; details in $LOG."
+    else
+        say rolled_back done "$why, so the previous version is back (the bridge stays stopped, as it was). Details in $LOG."
+    fi
     exit 1
 fi
 say failed rollback "$why, and putting the previous version back didn't work either. Run: cd $REPO && sudo bash install.sh (details in $LOG)."

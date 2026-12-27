@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import time
 import struct
 
 from .protocol import RowingMetrics
@@ -112,6 +113,9 @@ def machine_status(request: bytes) -> bytes | None:
     return None
 
 
+LEAVE_GRACE_S = 30.0  # a fitness app gone this long: its Reset and carried totals end
+
+
 class Totals:
     """What a fitness app is sent: the pulley's totals (distance, strokes, elapsed time and their
     averages), adjusted two ways, only in the FTMS output (the coach, the sessions and the SmartRow
@@ -132,7 +136,7 @@ class Totals:
         self.carry = dict.fromkeys(self.FIELDS, 0)  # added: what was already sent before the pulley started over
         self._prev: RowingMetrics | None = None  # the pulley's totals last time
         self._last_sent = dict.fromkeys(self.FIELDS, 0)
-        self._following = False  # a fitness app was following last time
+        self._left_at: float | None = None  # when the last fitness app stopped following
         self._power_sum = 0.0
         self._power_n = 0
         self._last_count = 0
@@ -149,12 +153,18 @@ class Totals:
         self._power_sum, self._power_n, self._last_count = 0.0, 0, m.stroke_count
 
     def view(self, m: RowingMetrics, carry_over: bool = False) -> RowingMetrics:
-        """carry_over: a fitness app is following now. When none is any more, a Reset is over too, so
-        the next app gets the pulley's own totals."""
+        """carry_over: a fitness app is following now. When none has been for LEAVE_GRACE_S, a Reset
+        is over too, so the next app gets the pulley's own totals (an app that drops and comes back
+        within that keeps its own)."""
         prev, self._prev = self._prev, dataclasses.replace(m)
-        if self._following and not carry_over:
-            self._clear()
-        self._following = carry_over
+        now = time.monotonic()
+        if carry_over:
+            self._left_at = None
+        elif self.active and prev is not None:
+            if self._left_at is None:
+                self._left_at = now
+            elif now - self._left_at >= LEAVE_GRACE_S:
+                self._clear()
         # The fields don't start over together (distance comes with every record, elapsed with 'a',
         # the stroke count with 'd'), so each is carried on its own, as it drops.
         for f in self.FIELDS:

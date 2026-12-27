@@ -187,7 +187,7 @@ class BridgePeripheral:
         ftms_uuid = UUID.from_16_bits(ftms.FTMS_SERVICE_UUID_16)
         hr_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == hr_uuid))
         ftms_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == ftms_uuid))
-        dis_uuid = UUID.from_16_bits(DEVICE_INFORMATION_SERVICE_UUID_16)  # shown to every device, as before
+        dis_uuid = UUID.from_16_bits(DEVICE_INFORMATION_SERVICE_UUID_16)  # the pulley's, if any: shown to every device
         clone_handles = set().union(set(), *(gatt_views.handles(s) for s in services
                                              if s.uuid not in (hr_uuid, ftms_uuid, dis_uuid)))
         clone_address, fitness_address = self.clone_address.upper(), self.fitness_address.upper()

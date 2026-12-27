@@ -283,8 +283,13 @@ class FtmsResetTest(unittest.TestCase):
         t.reset(RowingMetrics(distance_m=1000, stroke_count=100, elapsed_s=300))
         out = t.view(RowingMetrics(distance_m=1100, stroke_count=110, elapsed_s=330), carry_over=True)
         self.assertEqual(out.distance_m, 100)
-        m = RowingMetrics(distance_m=1200, stroke_count=120, elapsed_s=360)
-        self.assertIs(t.view(m, carry_over=False), m)  # the app left
+        m = RowingMetrics(distance_m=1150, stroke_count=115, elapsed_s=345)
+        self.assertEqual(t.view(m, carry_over=False).distance_m, 150)  # dropped for a moment: kept
+        self.assertEqual(t.view(m, carry_over=True).distance_m, 150)  # back within the grace
+        with mock.patch.object(ftms, "LEAVE_GRACE_S", 0.0):
+            m = RowingMetrics(distance_m=1200, stroke_count=120, elapsed_s=360)
+            t.view(m, carry_over=False)  # the app left ...
+            self.assertIs(t.view(m, carry_over=False), m)  # ... and stayed away: the pulley's own
         m = RowingMetrics(distance_m=1300, stroke_count=130, elapsed_s=390)
         self.assertIs(t.view(m, carry_over=True), m)  # the next app gets the pulley's own
 
