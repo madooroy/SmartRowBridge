@@ -17,12 +17,13 @@ class FakeClient:
 
 
 class RestTest(unittest.TestCase):
-    def run_link(self, idle_s, rest_after_s, seconds=0.3):
+    def run_link(self, idle_s, rest_after_s, seconds=0.3, app_attached=False):
         link = central.PulleyLink("hci0", "AA:BB:CC:DD:EE:FF", "SmartRow", (), lambda *a: None)
         client = FakeClient()
         link._client = client
         link.rest_after_s = rest_after_s
         link.idle_s = lambda: idle_s
+        link.keep_awake = lambda: app_attached
         scans = []
 
         async def scan():
@@ -52,6 +53,11 @@ class RestTest(unittest.TestCase):
         self.assertTrue(link.resting)
         self.assertEqual(len(scans), 1)  # looked for again after REST_HOLD_S: a pull wakes it
 
+    def test_kept_while_the_smartrow_app_is_attached(self):
+        link, client, scans = self.run_link(idle_s=99999, rest_after_s=600, app_attached=True)
+        self.assertEqual(client.before_stop, 0)
+        self.assertFalse(link.resting)
+
     def test_kept_while_rowing_or_when_off(self):
         for idle, after in ((30, 600), (99999, 0)):
             link, client, scans = self.run_link(idle_s=idle, rest_after_s=after)
@@ -62,3 +68,46 @@ class RestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScanWindowsTest(unittest.TestCase):
+    def test_the_scan_lock_is_let_go_between_windows(self):
+        """While the pulley sleeps, the heart-rate strap gets its turn to scan."""
+        link = central.PulleyLink("hci0", "AA:BB:CC:DD:EE:FF", "SmartRow", (), lambda *a: None)
+        scanners = []
+
+        class Scanner:
+            def __init__(self, cb, adapter):
+                self.cb = cb
+                scanners.append(self)
+
+            async def __aenter__(self):
+                if len(scanners) == 3:  # the third window sees the pulley
+                    from types import SimpleNamespace
+                    self.cb(SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="SmartRow"),
+                            SimpleNamespace(service_uuids=[], local_name="SmartRow"))
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        got_turn = []
+
+        async def strap():
+            while len(got_turn) < 2:
+                async with link.scan_lock:
+                    got_turn.append(len(scanners))
+                await asyncio.sleep(0.005)
+
+        async def go():
+            s = asyncio.create_task(strap())
+            device, _ = await link._scan()
+            await s
+            return device
+
+        with mock.patch.object(central, "BleakScanner", Scanner), mock.patch.object(central, "SCAN_WINDOW_S", 0.03), \
+                mock.patch.object(central, "SCAN_GAP_S", 0.02):
+            device = asyncio.run(asyncio.wait_for(go(), 2))
+        self.assertEqual(device.address, "AA:BB:CC:DD:EE:FF")
+        self.assertEqual(len(scanners), 3)
+        self.assertTrue(got_turn)  # the strap scanned in between

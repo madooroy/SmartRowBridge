@@ -28,6 +28,8 @@ RETRY_DELAY_S = 5
 # 1 minute it will turn itself off"), saving its batteries. It isn't looked for again until REST_HOLD_S
 # have passed, so it can; then a pull of the handle wakes it and it is reconnected as from cold.
 REST_CHECK_S = 15.0
+SCAN_WINDOW_S = 10.0  # the pulley is scanned for in windows this long ...
+SCAN_GAP_S = 0.5  # ... with this gap between, for the heart-rate strap's scans
 REST_HOLD_S = 90.0
 CONNECT_TIMEOUT_S = 10.0
 WRITE_TIMEOUT_S = 5.0  # a write that takes longer is given up, so later writes aren't held up
@@ -58,6 +60,9 @@ class PulleyLink:
         self.on_connected: Callable[[], None] = lambda: None
         self.rest_after_s = 0.0  # 0: never let go of an idle pulley
         self.idle_s: Callable[[], float] = lambda: 0.0  # seconds without rowing (set by the bridge)
+        # True while something needs the pulley even without rowing (the SmartRow app attached to the
+        # copy): it is then not let go of (set by the bridge)
+        self.keep_awake: Callable[[], bool] = lambda: False
         self.resting = False  # let go of while idle: waiting for a pull of the handle
         self.scan_lock = asyncio.Lock()  # shared with the heart rate strap: one scan at a time
 
@@ -82,6 +87,8 @@ class PulleyLink:
         return bool(self.name_filter) and self.name_filter in name.lower()
 
     async def _scan(self) -> tuple[BLEDevice, AdvertisementData]:
+        """Scan until the pulley is seen, in windows of SCAN_WINDOW_S: the scan lock is let go
+        between them, so the heart-rate strap can be looked for while the pulley sleeps."""
         found: asyncio.Future[tuple[BLEDevice, AdvertisementData]] = asyncio.get_running_loop().create_future()
 
         def detected(device: BLEDevice, adv: AdvertisementData) -> None:
@@ -89,9 +96,14 @@ class PulleyLink:
                 found.set_result((device, adv))
 
         log.info("Scanning on %s for the SmartRow pulley...", self.adapter)
-        async with self.scan_lock:
-            async with BleakScanner(detected, adapter=self.adapter):
-                return await found
+        while True:
+            async with self.scan_lock:
+                async with BleakScanner(detected, adapter=self.adapter):
+                    try:
+                        return await asyncio.wait_for(asyncio.shield(found), SCAN_WINDOW_S)
+                    except asyncio.TimeoutError:
+                        pass
+            await asyncio.sleep(SCAN_GAP_S)  # the strap's turn
 
     async def _connect(self, device: BLEDevice) -> BleakClient:
         self._disconnected.clear()
@@ -214,7 +226,8 @@ class PulleyLink:
                         try:
                             await asyncio.wait_for(self._disconnected.wait(), REST_CHECK_S)
                         except asyncio.TimeoutError:
-                            if self.rest_after_s > 0 and self.idle_s() >= self.rest_after_s:
+                            if self.rest_after_s > 0 and self.idle_s() >= self.rest_after_s \
+                                    and not self.keep_awake():
                                 rest = True
                                 break
                             continue

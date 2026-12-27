@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import struct
 
 from .protocol import RowingMetrics
@@ -40,7 +41,13 @@ _MACHINE_TYPE_ROWER = 1 << 4
 _CP_RESPONSE = 0x80
 _CP_SUCCESS = 0x01
 _CP_NOT_SUPPORTED = 0x02
-_CP_ACCEPTED = frozenset({0x00, 0x01, 0x07, 0x08})  # request control, reset, start/resume, stop/pause
+CP_REQUEST_CONTROL, CP_RESET, CP_START, CP_STOP = 0x00, 0x01, 0x07, 0x08
+_CP_ACCEPTED = frozenset({CP_REQUEST_CONTROL, CP_RESET, CP_START, CP_STOP})
+
+# Fitness Machine Status (0x2ADA) op codes, sent when the control point changes something.
+MS_RESET = 0x01
+MS_STOPPED_OR_PAUSED = 0x02  # parameter: 0x01 stopped, 0x02 paused
+MS_STARTED = 0x04
 
 TRAINING_STATUS_IDLE = bytes([0x00, 0x01])
 
@@ -89,3 +96,76 @@ def control_point_response(request: bytes) -> bytes | None:
     op = request[0]
     result = _CP_SUCCESS if op in _CP_ACCEPTED else _CP_NOT_SUPPORTED
     return bytes([_CP_RESPONSE, op, result])
+
+
+def machine_status(request: bytes) -> bytes | None:
+    """The Fitness Machine Status to notify after an accepted control point request, or None."""
+    if not request:
+        return None
+    op = request[0]
+    if op == CP_RESET:
+        return bytes([MS_RESET])
+    if op == CP_START:
+        return bytes([MS_STARTED])
+    if op == CP_STOP:
+        return bytes([MS_STOPPED_OR_PAUSED, request[1] if len(request) > 1 and request[1] in (1, 2) else 0x01])
+    return None
+
+
+class Totals:
+    """What a fitness app is sent: the pulley's totals (distance, strokes, elapsed time and their
+    averages), adjusted two ways, only in the FTMS output (the coach, the sessions and the SmartRow
+    app are not affected):
+
+    - after an app's Reset (FTMS control point 0x01) they count from the moment it asked;
+    - when the pulley's own totals start over while a fitness app is still following (the pulley was
+      let go of while idle and woke up again, or the SmartRow app began a new workout), they carry on
+      from where they were instead of jumping back to 0. With no fitness app subscribed, the pulley's
+      totals pass through as they are.
+    """
+
+    def __init__(self) -> None:
+        self.active = False  # adjusting (after a reset or a carried-over restart)
+        self.base = RowingMetrics()  # subtracted: the pulley's totals at the reset (or 0 after a restart)
+        self.carry = (0, 0, 0)  # added: distance, strokes, elapsed already sent before the pulley started over
+        self._prev: RowingMetrics | None = None  # the pulley's totals last time
+        self._power_sum = 0.0
+        self._power_n = 0
+        self._last_count = 0
+
+    def reset(self, m: RowingMetrics) -> None:
+        self.active, self.base, self.carry = True, dataclasses.replace(m), (0, 0, 0)
+        self._power_sum, self._power_n, self._last_count = 0.0, 0, m.stroke_count
+
+    def view(self, m: RowingMetrics, carry_over: bool = False) -> RowingMetrics:
+        prev, self._prev = self._prev, dataclasses.replace(m)
+        started_over = prev is not None and (m.distance_m < prev.distance_m or m.stroke_count < prev.stroke_count
+                                             or m.elapsed_s < prev.elapsed_s)
+        if started_over:
+            if carry_over:  # a fitness app is following: carry on from what it was last sent
+                last = self._sent(prev)
+                self.carry = (last.distance_m, last.stroke_count, last.elapsed_s)
+                self.base, self.active, self._last_count = RowingMetrics(), True, 0  # strokes since count
+                if not self._power_n and prev.avg_power_w and prev.stroke_count:  # keep the average so far
+                    self._power_sum, self._power_n = float(prev.avg_power_w) * prev.stroke_count, prev.stroke_count
+            else:
+                self.active, self.base, self.carry = False, RowingMetrics(), (0, 0, 0)
+                self._power_sum, self._power_n = 0.0, 0
+        if not self.active:
+            return m
+        if m.stroke_count != self._last_count:  # one power reading per stroke
+            self._last_count = m.stroke_count
+            self._power_sum += m.power_w
+            self._power_n += 1
+        return self._sent(m)
+
+    def _sent(self, m: RowingMetrics) -> RowingMetrics:
+        if not self.active:
+            return m
+        b, (cd, cs, ce) = self.base, self.carry
+        distance = cd + max(0, m.distance_m - b.distance_m)
+        elapsed = ce + max(0, m.elapsed_s - b.elapsed_s)
+        return dataclasses.replace(
+            m, distance_m=distance, stroke_count=cs + max(0, m.stroke_count - b.stroke_count), elapsed_s=elapsed,
+            avg_pace_s_per_500m=(elapsed * 500.0 / distance) if distance > 0 else 0,
+            avg_power_w=(self._power_sum / self._power_n) if self._power_n else 0)

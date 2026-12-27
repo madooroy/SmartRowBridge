@@ -499,6 +499,7 @@ class Bridge:
         self.link.on_connected = self._on_pulley_connected
         self.link.rest_after_s = self.cfg.pulley_rest_s
         self.link.idle_s = self._idle_s
+        self.link.keep_awake = lambda: bool(self.peripheral and self.peripheral.tablet_connected)
         if self.cfg.heart_rate.lower() not in ("", "off", "0", "no"):
             from .heartrate import HeartRateLink
             self.hr_link = HeartRateLink(central_hci, self.cfg.heart_rate, self.link.scan_lock,

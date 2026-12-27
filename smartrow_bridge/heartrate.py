@@ -152,7 +152,14 @@ class HeartRateLink:
                 # pending: BlueZ copes badly with a scan and a connection attempt on one radio.
                 async with self.scan_lock:
                     await client.connect()
-                await client.start_notify(HR_MEASUREMENT_UUID, self._measured)
+                try:
+                    await client.start_notify(HR_MEASUREMENT_UUID, self._measured)
+                except Exception:
+                    try:  # don't leave the strap holding a connection until BlueZ times it out
+                        await client.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise
                 self._client = client
                 self.address = device.address.upper()
                 log.info("Heart rate strap connected: %s (%s)", self.name, self.address)

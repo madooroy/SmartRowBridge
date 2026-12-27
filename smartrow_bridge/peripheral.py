@@ -108,8 +108,12 @@ class BridgePeripheral:
         self.ftms_updates_sent = 0
         self._forward_queue: asyncio.Queue[tuple[Characteristic, bytes]] = asyncio.Queue()
         self._tasks: list[asyncio.Task] = []
+        self._background: set[asyncio.Task] = set()  # short tasks, kept until done
         self._rower_data: Characteristic | None = None
         self._control_point: Characteristic | None = None
+        self._machine_status: Characteristic | None = None
+        self.ftms_totals = ftms.Totals()  # an app's Reset: what it is sent counts from there
+        self._last_metrics: RowingMetrics | None = None  # the latest metrics published
         self._hr_measurement: Characteristic | None = None
         self._hr_connections: set[int] = set()
         self.hr_updates_sent = 0
@@ -141,6 +145,10 @@ class BridgePeripheral:
             cached = spec.value
 
             def on_write(connection: Connection, value: bytes, handle: int = spec.handle) -> None:
+                if not self._is_smartrow_app(connection):
+                    log.info("Write to the SmartRow copy from %s, not on the SmartRow app's address: ignored",
+                             connection.peer_address)
+                    return
                 self._tablet_connections.add(connection.handle)
                 self.on_clone_write(handle, bytes(value))
 
@@ -161,18 +169,38 @@ class BridgePeripheral:
         log.info("Rower Data %s by %s (connection 0x%04X)",
                  "subscribed" if notify else "unsubscribed", connection.peer_address, connection.handle)
 
+    def _is_smartrow_app(self, connection: Connection) -> bool:
+        """Whether a connection came in on the SmartRow copy's address (with one combined
+        advertisement, the fallback, every connection did)."""
+        if self._legacy_advertising:
+            return True
+        return str(getattr(connection, "self_address", "")).upper().startswith(self.clone_address.upper())
+
     def _install_views(self, services: list) -> None:
-        """Each virtual device shows only its own services (gatt_views.py): "PiRower HR" just the
-        Heart Rate service, the others everything but it, as before the sensor existed."""
-        hr_service = next(s for s in services if s.uuid == UUID.from_16_bits(advertising.HEART_RATE_SERVICE_UUID_16))
-        hr_handles = gatt_views.handles(hr_service)
-        other_handles = set().union(*(gatt_views.handles(s) for s in services if s is not hr_service))
-        hr_address = self.hr_sensor[0].upper()
+        """Each virtual device shows only its own services (gatt_views.py): the SmartRow copy only the
+        pulley's services, "PiRower" only FTMS, "PiRower HR" only Heart Rate. So a fitness app on
+        "PiRower" can't subscribe to (or write to) the pulley's copy and be taken for the SmartRow app.
+        A connection on another address (none is advertised) sees everything but heart rate, as before."""
+        hr_uuid = UUID.from_16_bits(advertising.HEART_RATE_SERVICE_UUID_16)
+        ftms_uuid = UUID.from_16_bits(ftms.FTMS_SERVICE_UUID_16)
+        hr_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == hr_uuid))
+        ftms_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == ftms_uuid))
+        clone_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid not in (hr_uuid, ftms_uuid)))
+        clone_address, fitness_address = self.clone_address.upper(), self.fitness_address.upper()
+        hr_address = self.hr_sensor[0].upper() if self.hr_sensor else None
 
         def hidden(bearer) -> set[int]:
+            if self._legacy_advertising:  # one advertisement for every device: everything shows
+                return set()
             connection = gatt_views.connection_of(bearer)
             own = str(getattr(connection, "self_address", "")).upper()
-            return other_handles if own.startswith(hr_address) else hr_handles
+            if own.startswith(clone_address):
+                return ftms_handles | hr_handles
+            if own.startswith(fitness_address):
+                return clone_handles | hr_handles
+            if hr_address and own.startswith(hr_address):
+                return clone_handles | ftms_handles
+            return hr_handles
 
         gatt_views.install(self.device.gatt_server, hidden)
 
@@ -190,6 +218,10 @@ class BridgePeripheral:
                  "subscribed" if notify else "unsubscribed", connection.peer_address, connection.handle)
 
     def _on_clone_subscription(self, connection: Connection, notify: bool, indicate: bool) -> None:
+        if (notify or indicate) and not self._is_smartrow_app(connection):
+            log.info("Subscription to the SmartRow copy from %s, not on the SmartRow app's address: not "
+                     "counted as the SmartRow app", connection.peer_address)
+            return
         if notify or indicate:
             self._tablet_connections.add(connection.handle)
             log.info("SmartRow app subscribed (connection 0x%04X)", connection.handle)
@@ -213,6 +245,12 @@ class BridgePeripheral:
             b"",
         )
         self._rower_data.on("subscription", self._on_rower_data_subscription)
+        self._machine_status = Characteristic(
+            UUID.from_16_bits(ftms.MACHINE_STATUS_UUID_16),
+            Characteristic.Properties.NOTIFY,
+            Characteristic.READABLE,
+            b"",
+        )
         self._control_point = Characteristic(
             UUID.from_16_bits(ftms.CONTROL_POINT_UUID_16),
             Characteristic.Properties.WRITE | Characteristic.Properties.INDICATE,
@@ -237,12 +275,7 @@ class BridgePeripheral:
                         ftms.TRAINING_STATUS_IDLE,
                     ),
                     self._control_point,
-                    Characteristic(
-                        UUID.from_16_bits(ftms.MACHINE_STATUS_UUID_16),
-                        Characteristic.Properties.NOTIFY,
-                        Characteristic.READABLE,
-                        b"",
-                    ),
+                    self._machine_status,
                 ],
             )
         )
@@ -262,13 +295,27 @@ class BridgePeripheral:
         return services
 
     def _on_control_point(self, connection: Connection, value: bytes) -> None:
-        response = ftms.control_point_response(bytes(value))
+        request = bytes(value)
+        response = ftms.control_point_response(request)
         if response is None:
             return
-        log.debug("FTMS control point %s -> %s", bytes(value).hex(), response.hex())
-        asyncio.get_running_loop().create_task(
-            self.device.indicate_subscriber(connection, self._control_point, response)
-        )
+        log.info("FTMS control point from %s: %s -> %s", connection.peer_address, request.hex(), response.hex())
+        if request[0] == ftms.CP_RESET:  # totals sent from here on count from now
+            self.ftms_totals.reset(self._last_metrics or RowingMetrics())
+        status = ftms.machine_status(request)
+        self._spawn(self._answer_control_point(connection, response, status))
+
+    async def _answer_control_point(self, connection: Connection, response: bytes, status: bytes | None) -> None:
+        await self.device.indicate_subscriber(connection, self._control_point, response)
+        if status is not None:
+            await self.device.notify_subscribers(self._machine_status, status)
+
+    def _spawn(self, coro) -> asyncio.Task:
+        """A task kept until it finishes (asyncio holds only a weak reference to it)."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
 
     # ------------------------------------------------------------ lifecycle
 
@@ -282,8 +329,7 @@ class BridgePeripheral:
         self.device.config.keystore = f"JsonKeyStore:{KEYS_FILE}"  # read at power_on
         services = self._build_services()
         self.device.add_services(services)
-        if self.hr_sensor is not None:
-            self._install_views(services)
+        self._install_views(services)  # by address; with one combined advertisement nothing is hidden
         self.device.on("connection", self._on_connection)
         await self.device.power_on()
 
@@ -357,12 +403,12 @@ class BridgePeripheral:
             self._fitness_connections.discard(connection.handle)
             self._hr_connections.discard(connection.handle)
             if self._legacy_advertising:
-                asyncio.get_running_loop().create_task(self._update_advertising())
+                self._spawn(self._update_advertising())
 
         connection.on("disconnection", on_disconnection)
         _log_security(connection)
         if self._legacy_advertising:
-            asyncio.get_running_loop().create_task(self._update_advertising())
+            self._spawn(self._update_advertising())
 
     async def _update_advertising(self) -> None:
         """Fallback mode: advertise whenever fewer than two centrals are attached."""
@@ -407,7 +453,9 @@ class BridgePeripheral:
             self.hr_updates_sent += 1
 
     async def publish_rower_data(self, metrics: RowingMetrics) -> None:
-        await self.device.notify_subscribers(self._rower_data, ftms.encode_rower_data(metrics, self.heart_rate))
+        self._last_metrics = metrics
+        sent = self.ftms_totals.view(metrics, carry_over=self.fitness_connected)
+        await self.device.notify_subscribers(self._rower_data, ftms.encode_rower_data(sent, self.heart_rate))
         if self._fitness_connections:
             self.ftms_updates_sent += 1
 

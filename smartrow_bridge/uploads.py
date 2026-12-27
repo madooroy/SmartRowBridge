@@ -216,6 +216,7 @@ class Uploader:
         self.dests = Destinations(settings)
         self._next_check = 0.0
         self._busy = False
+        self._task: asyncio.Task | None = None  # the running look-and-send (kept: asyncio holds a weak reference)
         self._retry_at: dict = {}  # destination, or (destination, session): monotonic time
         self._failures: dict[tuple[str, str], int] = {}
         self._last_error: dict[str, str] = {}
@@ -298,7 +299,7 @@ class Uploader:
             return
         self._next_check = mono + CHECK_EVERY_S
         self._busy = True
-        asyncio.get_running_loop().create_task(self._run())
+        self._task = asyncio.get_running_loop().create_task(self._run())
 
     async def _run(self) -> None:
         try:
