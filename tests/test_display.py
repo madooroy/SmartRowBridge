@@ -80,6 +80,8 @@ class ScreensTest(unittest.TestCase):
             screens.rowing_screen(status(rowing=True), NOW, UPTIME),
             screens.rowing_screen(None, NOW, UPTIME),
             screens.hold_screen(0.5), screens.switching_off_screen(), screens.final_screen("poweroff"),
+            screens.interval_screen(coached(live={**LIVE, "avg_power_w": 181, "avg_pace_s": 125.6}), NOW, UPTIME),
+            screens.interval_screen(coached(live={**LIVE, "avg_power_w": 181, "avg_pace_s": None}), NOW, UPTIME),
             screens.interval_screen(coached(live=LIVE), NOW, UPTIME),
             screens.interval_screen(coached(live={**LIVE, "cue": None, "finish_pct": None, "curve": [],
                                                   "steady_curve": []}), NOW, UPTIME),

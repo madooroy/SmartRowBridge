@@ -59,15 +59,25 @@
     align-items: center; justify-content: center; }
   .grid4 .value.idle { color: var(--faint); }
   .footer { text-align: center; font-size: calc(var(--label) * 1.2); }
-  /* With the coach: three compact numbers and each stroke's force curve over the steady shape. */
-  #rowing.coached .grid4 { flex: none; grid-template-columns: repeat(3, 1fr); }
-  #rowing.coached .grid4 .value { font-size: clamp(28px, 9vmin, 100px); }
-  #rowing.coached #rDistTile { display: none; }
+  /* With the coach: four compact numbers (the same in Easy rowing and in an effort: the fourth the
+     session's time, or the effort's) and each stroke's force curve over the steady shape. */
+  #rowing.coached .grid4 { flex: none; grid-template-columns: repeat(4, 1fr); }
+  #rowing.coached .grid4 .value { font-size: clamp(24px, 7.5vmin, 86px); }
+  /* The banner under the curve: what you're rowing (an effort and its band, with its average; Easy;
+     Recovery) and the coach's verdict at the right. The banner at the top of the live view is after
+     Oarlink's (David Versteeg); here it takes the place the cue had. */
+  .banner { display: flex; align-items: center; gap: var(--pad); background: var(--tile); border-radius: 10px;
+    border-left: 6px solid var(--dim); padding: calc(var(--pad) * 0.35) calc(var(--pad) * 0.8); }
+  .banner .btext { flex: 1; min-width: 0; }
+  .banner .btitle { font-weight: 700; font-size: clamp(16px, 3.6vmin, 36px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner .bsub { font-size: var(--label); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner .bsub.drift { color: var(--amber); }
+  .banner .badge { flex: none; font-weight: 700; border-radius: 8px; padding: 0.3em 0.7em; color: var(--bg);
+    font-size: clamp(14px, 3vmin, 30px); white-space: nowrap; }
+  .banner .badge.none { background: var(--faint); color: var(--dim); }
   /* As the SmartRow app: each number over its label, in lighter type. */
   #rowing.coached .grid4 .tile { flex-direction: column-reverse; align-items: center; }
   #rowing.coached .grid4 .value { font-weight: 400; }
-  .metrics3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; }
-  .metrics3 .value { font-weight: 400; font-size: clamp(36px, 11vmin, 124px); }
   /* The power and heart-rate zone bars, as on Peloton's screens: equal segments, filled up to where you
      are; under the power bar, the bottom of each zone at its border. */
   .bandbar { flex: none; margin: 10px 6px; }
@@ -97,11 +107,8 @@
   .cue.none { background: var(--tile); color: var(--dim); }
   .curve { flex: 1; min-height: 90px; position: relative; padding: 0; }
   .curve canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  /* The live force curve is the main picture: on short panes the clock shrinks instead. */
-  #interval .curve.live { min-height: 120px; }
   .clen { position: absolute; left: 14px; top: 8px; font-size: var(--label); color: var(--dim); }
   .clen .t { color: var(--fg); margin-right: 0.7em; }  /* the session time: first in every curve heading */
-  @media (max-height: 420px) { #interval .clockrow .value, #interval .metrics3 .value { font-size: clamp(28px, 9vmin, 60px); } }
   /* Short panes (a split screen's lower half): the coach keeps all the height, no session list. */
   @media (max-height: 520px) { #layout.with-history aside { display: none !important; } }
 
@@ -287,23 +294,11 @@
       <div class="bandbar" id="rPowBar" hidden></div>
       <div class="tile curve" id="rCurveTile" hidden><canvas id="rCurve"></canvas><div class="clen" id="rNote"></div></div>
       <canvas id="rRhythm" hidden></canvas>
-      <div class="cue none" id="rCue" hidden>…</div>
+      <div class="banner" id="rBanner" hidden><div class="btext"><div class="btitle" id="rBTitle"></div><div class="bsub" id="rBSub"></div></div><div class="badge" id="rBadge" hidden></div></div>
       <div class="bandbar" id="rHrBar" hidden></div>
       <div class="footer" id="rFooter"></div>
     </section>
 
-    <section id="interval">
-      <div class="label" id="iTitle">INTERVAL</div>
-      <div class="metrics3">
-        <div><div class="value" id="iWatts">0</div><div class="label">WATTS</div></div>
-        <div><div class="value" id="iSpm">–</div><div class="label" id="iSpmLabel">STR / MIN</div></div>
-        <div><div class="value" id="iClock">0:00</div><div class="label" id="iClockLabel">TIME</div></div>
-      </div>
-      <div class="bandbar" id="iPowBar" hidden></div>
-      <div class="tile curve live"><canvas id="iCurve"></canvas><div class="clen" id="iLen"></div></div>
-      <div class="cue none" id="iCue">…</div>
-      <div class="bandbar" id="iHrBar" hidden></div>
-    </section>
 
     <section id="summary">
       <div class="sumhead"><div class="label" id="sTitle">INTERVAL</div><div class="value" id="sHead"></div></div>
@@ -499,7 +494,7 @@ function finishColour(pct) {
   return pct >= GOOD_PCT ? C.green : pct >= OK_PCT ? C.amber : C.red;
 }
 const meterPos = (p) => (Math.max(METER_MIN, Math.min(METER_MAX, p)) - METER_MIN) / (METER_MAX - METER_MIN) * 100;
-const fmtPace = (s) => s > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "–";
+const fmtPace = (s) => { s = Math.round(s || 0); return s > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "–"; };
 function fmtTime(s) {
   s = Math.max(0, Math.round(s || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
@@ -687,37 +682,6 @@ function curveHead(id, m, rest) {
   if (rest) el.append(rest);
 }
 
-function renderInterval(live) {
-  show("interval");
-  const hr = state && state.metrics && state.metrics.heart_rate_bpm;
-  $("iTitle").textContent = (live.intensity ? `${live.intensity.toUpperCase()} · ${live.index}` : `INTERVAL ${live.index}`)
-    ;
-  // As the floating window: watts (in their intensity band's colour), rate and time; the power bar under
-  // them and the heart-rate bar under the cue.
-  const wk = state.coach && state.coach.workout && state.coach.workout.state === "running" ? state.coach.workout : null;
-  const watts = wk && wk.power_w != null ? wk.power_w : live.power_w;
-  const pw = powerNow(state, watts);
-  $("iWatts").textContent = String(watts);
-  $("iWatts").style.color = pw ? pw.colour : "";
-  const m = state.metrics || {};
-  $("iSpm").innerHTML = rateHtml(rateValue(state));
-  $("iSpmLabel").textContent = wk && wkRate(wk) ? `STR / MIN · aim ${wkRate(wk)}` : "STR / MIN";
-  $("iSpmLabel").style.color = wk && wk.spm_on && wk.spm_on !== "on" ? C.amber : "";
-  $("iClock").textContent = wk ? wkLeft(wk) : fmtTime(live.elapsed_s);
-  $("iClockLabel").textContent = wk ? "LEFT IN STEP" : "TIME";
-  setBar("iPowBar", zoneBarHtml(pw));
-  const hz = hr ? hrNow(state) : null;
-  setBar("iHrBar", hz && hz.zone ? zoneBarHtml(hz, hrHead(hz)) : "");
-  const judged = live.balance !== null && live.balance !== undefined;
-  curveHead("iLen", m, judged ? `length ${signed(live.length_delta_cm, " cm")}` : "");
-  const cue = $("iCue"), [text, cueColour] = CUES[live.cue] || ["…", null];
-  cue.textContent = text;
-  cue.className = cueColour ? "cue" : "cue none";
-  cue.style.background = cueColour || "";
-  // As in the SmartRow app: each stroke over your steady shape, the force missing against it in light grey.
-  drawCurve($("iCurve"), live.stroke_curve || live.curve, live.steady_curve, cueColour || C.fg, "both", true, live.stall, forceScale(state));
-}
-
 function renderSummary(last) {
   show("summary");
   const legs = !!last.legs_late;
@@ -776,47 +740,65 @@ function renderRowing(st) {
   setBar("rHrBar", hrz && hrz.zone ? zoneBarHtml(hrz, hrHead(hrz)) : "");
   $("rPaceLabel").textContent = wkr ? "LEFT IN STEP" : "PACE / 500 M";
   set("rPace", wkr ? wkLeft(wkr) : live(fmtPace(m.pace_s_per_500m ?? 0)));
-  set("rDist", String(m.distance_m ?? 0));
-  const coach = st.coach;
-  const curve = coach && coach.stroke_curve && coach.stroke_curve.length;
+  const coach = st.coach, eff = coach && coach.live;  // an effort: its own curve, cue and time
+  const curve = eff ? (eff.stroke_curve || eff.curve || []).length : coach && coach.stroke_curve && coach.stroke_curve.length;
+  // The fourth tile: metres without the coach; with it the session's time, or the effort's.
+  $("rDistTile").querySelector(".label").textContent = !curve ? "METRES" : eff ? "THIS EFFORT" : "TIME";
+  set("rDist", !curve ? String(m.distance_m ?? 0) : fmtTime(eff ? eff.elapsed_s : m.elapsed_s));
   // In a Recovery stretch: the same view, nothing judged (RECOVERY in place of the cue).
   const recovery = coach && coach.intensity === "Recovery";
   $("rowing").classList.toggle("coached", !!curve);
   $("rCurveTile").hidden = !curve;
-  $("rCue").hidden = !curve;
-  const rhythm = curve && !recovery && rowing ? coach.rhythm : null;  // as the screen: Easy, rowing, low rates
+  $("rBanner").hidden = !curve;
+  const rhythm = curve && !recovery && rowing ? coach.rhythm : null;  // as the screen: rowing, low rates
   $("rRhythm").hidden = !rhythm;
   if (rhythm) drawRhythm($("rRhythm"), rhythm);
-  if (curve && recovery) {
+  if (curve && eff) {  // an effort: each stroke over your Easy shape, its band and average, and the cue
+    const [text, cueColour] = CUES[eff.cue] || ["…", null];
+    drawCurve($("rCurve"), eff.stroke_curve || eff.curve, eff.steady_curve, cueColour || C.fg, "both", true, eff.stall, forceScale(st));
+    const judged = eff.balance !== null && eff.balance !== undefined;
+    curveHead("rNote", m, judged && !wkr ? `length ${signed(eff.length_delta_cm, " cm")}` : "");
+    const avg = eff.avg_power_w ?? eff.power_w, band = powerNow(st, avg);
+    banner(`${eff.index} · ${(eff.intensity || "effort").toUpperCase()}`, band ? band.colour : C.fg,
+           `average ${avg} W` + (eff.avg_pace_s ? ` · ${fmtPace(eff.avg_pace_s)} /500 m` : ""), null, text, cueColour);
+  } else if (curve && recovery) {
     drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, C.blue, "both", true, null, forceScale(st));
     curveHead("rNote", m, "RECOVERY");
-    $("rCue").textContent = "RECOVERY";
-    $("rCue").className = "cue none";
-    $("rCue").style.background = "";
-    $("rCue").style.color = C.blue;
-  }
-  if (curve && !recovery) {  // Easy: each stroke over your early Easy strokes, and the cue
-    $("rCue").style.color = "";
+    banner("RECOVERY", C.blue, "nothing judged while you recover", null, null, null);
+  } else if (curve) {  // Easy: each stroke over your early Easy strokes, and the cue
     // A slow change over the Easy rowing (coach.drift) is a note in place of LOOKS GOOD, never of a cue.
     const drift = coach.cue === "good" && coach.drift;
-    const [text, cueColour] = drift ? [coach.drift, null]
-      : CUES[coach.cue] || [coach.waiting || (coach.warming_up ? "warming up" : "learning your Easy stroke"), null];
+    const [text, cueColour] = drift ? [null, null] : CUES[coach.cue] || [null, null];
     drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", true, null, forceScale(st));
     curveHead("rNote", m, "EASY" + (coach.length_delta_cm !== null && coach.length_delta_cm !== undefined
       ? ` · length ${signed(coach.length_delta_cm, " cm")}` : ""));
-    $("rCue").textContent = text;
-    $("rCue").className = cueColour ? "cue" : drift ? "cue none drift" : "cue none";
-    $("rCue").style.background = cueColour || "";
+    const easyBand = powerNow(st, coach.steady_power_w);
+    const note = drift ? coach.drift : text ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "")
+      : coach.waiting || (coach.warming_up ? "warming up" : "learning your Easy stroke");
+    banner("EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy, note, drift ? "drift" : null, text, cueColour);
   }
   // With the curve, the session time and metres are in its heading (as the floating window and the screen).
   let footer = curve ? `${m.stroke_count ?? 0} strokes` : `${fmtTime(m.elapsed_s)} · ${m.distance_m ?? 0} m · ${m.stroke_count ?? 0} strokes`;
   if (m.heart_rate_bpm && !hrz) footer += ` · ♥ ${m.heart_rate_bpm}`;  // else the heart-rate bar shows it
   if (!rowing) footer += " · paused";
   if (recovery) footer = (curve ? "" : "RECOVERY · ") + footer;
-  else if (coach) footer += coach.mode === "warmup" ? " · coach learning your Easy rowing"
-                                                    : ` · Easy ${coach.steady_power_w} W`;
+  else if (coach && !(curve && !eff)) footer += coach.mode === "warmup" ? " · coach learning your Easy rowing"
+                                                    : ` · Easy ${coach.steady_power_w} W`;  // (Easy: in the banner)
   $("rFooter").textContent = footer;
   $("rFooter").className = rowing ? "footer" : "footer idle";
+}
+
+// The banner under the curve: a title in its colour (and the stripe at its left), a line under it, and
+// the coach's verdict at the right (none: no badge).
+function banner(title, colour, subText, subClass, badge, badgeColour) {
+  $("rBanner").style.borderLeftColor = colour;
+  $("rBTitle").textContent = title;
+  $("rBTitle").style.color = colour;
+  $("rBSub").textContent = subText || "";
+  $("rBSub").className = subClass ? `bsub ${subClass}` : "bsub";
+  const b = $("rBadge");
+  b.hidden = !badge;
+  if (badge) { b.textContent = badge; b.className = badgeColour ? "badge" : "badge none"; b.style.background = badgeColour || ""; }
 }
 
 function renderHistory(coach) {
@@ -1101,7 +1083,7 @@ function render() {
   if (!connected && !st.rowing) return st.stage === "resting"
     ? message("Pulley resting", "Let go of after a while without rowing, so it switches itself off. Pull the handle to wake it.", "warn")
     : message("Waiting for the pulley", "Pull the handle to wake it", "warn");
-  if (coach && coach.live) { recallUntil = 0; return renderInterval(coach.live); }
+  if (coach && coach.live) { recallUntil = 0; return renderRowing(st); }
   const last = coach && coach.last;
   if (last && ((coach.show_summary && closedIndex !== last.index) || now < recallUntil)) {
     $("close").hidden = false;
@@ -2822,6 +2804,20 @@ function drawPipView() {
   // Cue banner kept slim, and no bottom line under the curve views (its time or step moves into the
   // curve's heading): the room goes to the curve. The summary and plain views keep the bottom line.
   const CUE_H = 40, FOOT = 34;
+  // The banner (in the cue's place): a title in its colour with a stripe at its left, a line under it,
+  // and the coach's verdict as a badge at the right (none: no badge). After Oarlink's (David Versteeg).
+  const drawBanner = (y, title, colour, sub, subColour, badge, badgeColour) => {
+    box(y, CUE_H, C.tile, 8);
+    g.fillStyle = colour; g.beginPath(); g.roundRect(10, y, 6, CUE_H, 3); g.fill();
+    g.font = "700 15px system-ui, sans-serif";
+    const bw = badge ? g.measureText(badge).width + 18 : 0;
+    text(title, 24, y + 13, fit(title, 17, W - 60 - bw), colour, "left");
+    if (sub) text(sub, 24, y + 30, fit(sub, 12, W - 60 - bw, false), subColour || C.dim, "left", false);
+    if (badge) {
+      g.fillStyle = badgeColour || C.faint; g.beginPath(); g.roundRect(W - 16 - bw, y + 6, bw, CUE_H - 12, 8); g.fill();
+      text(badge, W - 16 - bw / 2, y + CUE_H / 2, 15, badgeColour ? C.bg : C.dim, "center");
+    }
+  };
   // Following a planned workout: the bottom line is the step and what's next; the numbers at the top are
   // the step's time left and your watts, coloured against its target.
   const wk = coach && coach.workout && coach.workout.state === "running" ? coach.workout : null;
@@ -2904,19 +2900,22 @@ function drawPipView() {
     // Power, rate and the effort's (or step's) time, as in every view.
     const watts = wk && wk.power_w != null ? wk.power_w : live.power_w;
     metricsTop([[String(watts), "WATTS", C.fg], rate(),
-                [wk ? wkLeft(wk) : fmtTime(live.elapsed_s), wk ? "LEFT IN STEP" : `${(live.intensity || "EFFORT").toUpperCase()} ${live.index}`, C.fg]], watts);
+                [wk ? wkLeft(wk) : fmtTime(live.elapsed_s), wk ? "LEFT IN STEP" : "TIME", C.fg]], watts);
     hrBottom();
     const [, curveColour] = CUES[live.cue] || ["", C.fg];
     const top = TOP_H + 4, cueY = H - (hr ? HR_H : 8) - CUE_H - 4;
-    box(top, cueY - top - 6, C.tile);
-    plotCurve(g, 10, top, W - 20, cueY - top - 6, live.stroke_curve || live.curve, live.steady_curve, curveColour, "both", false, 1, live.stall, forceScale(st));
+    // the drive:recovery bar, as in Easy rowing, between the curve and the banner
+    const rhythm = rowing ? coach.rhythm : null, RH = 24, curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0);
+    box(top, curveH, C.tile);
+    plotCurve(g, 10, top, W - 20, curveH, live.stroke_curve || live.curve, live.steady_curve, curveColour, "both", false, 1, live.stall, forceScale(st));
+    if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
     const hasLen = live.balance !== null && live.balance !== undefined && live.length_delta_cm !== null && live.length_delta_cm !== undefined;
     // With a workout the step takes the right of the heading, so no length note (no room for both).
     curveHead(hasLen && !wk ? `length ${signed(live.length_delta_cm, " cm")}` : "", C.dim, top, false);
-    const [label, cueColour] = CUES[live.cue] || ["…", C.tile];
-    box(cueY, CUE_H, cueColour, 10);
-    const size = Math.min(26, Math.floor((W - 40) / (label.length * 0.62)));
-    text(label, W / 2, cueY + CUE_H / 2, size, live.cue ? C.bg : C.dim, "center");
+    const [label, cueColour] = CUES[live.cue] || ["…", null];
+    const avg = live.avg_power_w ?? live.power_w, band = powerNow(st, avg);
+    drawBanner(cueY, `${live.index} · ${(live.intensity || "effort").toUpperCase()}`, band ? band.colour : C.fg,
+               `average ${avg} W` + (live.avg_pace_s ? ` · ${fmtPace(live.avg_pace_s)} /500 m` : ""), null, label, cueColour);
   } else if (last && ((coach.show_summary && closedIndex !== last.index) || Date.now() / 1000 < recallUntil)) {
     // As the screen's summary (display/screens.py summary_screen): the effort's average curve over
     // Easy, then SHAPE (or FINISH), LENGTH and PEAK, and a note when something needs one.
@@ -2961,9 +2960,11 @@ function drawPipView() {
     plotCurve(g, 10, top, W - 20, curveH, coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", false, 1, null, forceScale(st));
     if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
     curveHead(recovering ? "RECOVERY" : "EASY", C.dim, top, true);
-    box(cueY, CUE_H, cueColour || C.tile, 10);
-    const size = cueColour ? Math.min(26, Math.floor((W - 40) / (label.length * 0.62))) : recovering ? 24 : 20;
-    text(label, W / 2, cueY + CUE_H / 2, size, cueColour ? C.bg : recovering ? C.blue : C.dim, "center", !!cueColour || recovering);
+    const easyBand = powerNow(st, coach.steady_power_w);
+    if (recovering) drawBanner(cueY, "RECOVERY", C.blue, "nothing judged while you recover", null, null, null);
+    else drawBanner(cueY, "EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy,
+                    cueColour ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "") : label, null,
+                    cueColour ? label : null, cueColour);
   } else {
     const pwr = rowing ? powerNow(st, wk && wk.power_w != null ? wk.power_w : m.power_w) : null;
     text(rowing ? wkWatts(`${m.power_w} W`) : "–", W / 2, H * 0.28, 92, !rowing ? C.faint : pwr ? pwr.colour : C.fg, "center");

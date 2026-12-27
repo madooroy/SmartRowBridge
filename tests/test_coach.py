@@ -388,6 +388,26 @@ class IntensityTest(unittest.TestCase):
             self.assertEqual(live["cue"], "good", watts)
             self.assertEqual((r.coach.expected(live["intensity"]), live["finish_pct"]), (expected, finish), watts)
 
+    def test_live_effort_average_power_and_pace(self):
+        """The banner's average: the effort's mean power, and its pace from its distance over its time."""
+        r = Rower(ftp=185)
+        r.row(80, 105)
+        d = 0.0
+        for k in range(20):
+            r.t += PERIOD
+            r.count += 1
+            d += 9.0  # metres a stroke
+            watts = 150 if k % 2 else 160
+            r.coach.add(StrokeCurve(time=r.t, force_n=list(STEADY), stroke_rate_spm=RATE, stroke_length_cm=115,
+                                    work_j=watts * 60 / RATE, stroke_count=r.count, distance_m=round(d)))
+        live = r.state()["live"]
+        self.assertEqual(live["avg_power_w"], 155)
+        self.assertAlmostEqual(live["avg_pace_s"], 500 * PERIOD / 9.0, delta=0.6)
+        r2 = Rower(ftp=185)  # no distance (a replay without it): no pace, the banner shows the power only
+        r2.row(80, 105)
+        r2.row(20, 160)
+        self.assertIsNone(r2.state()["live"]["avg_pace_s"])
+
     def test_usual_finish_learned_from_saved_rows(self):
         import tempfile
         import time as _time

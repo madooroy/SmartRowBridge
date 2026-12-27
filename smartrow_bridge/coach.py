@@ -1517,9 +1517,15 @@ class IntervalCoach:
             first = strokes[0]
             judged = len(strokes) >= CUE_MIN
             ratio, late, short_by_pct = self._window_measures() if judged else (1.0, 0.0, 0.0)
+            avg_w = statistics.fmean(stroke_power(s) for s in strokes)
+            # The effort's average pace: its distance over its time, first stroke to last (the screens'
+            # banner, with the average power; the pace tile is the last few strokes).
+            span_m, span_s = strokes[-1].distance_m - first.distance_m, strokes[-1].time - first.time
             out["live"] = {
                 "index": len(self.intervals) + 1,
-                "intensity": self.intensity(statistics.fmean(stroke_power(s) for s in strokes)),
+                "intensity": self.intensity(avg_w),
+                "avg_power_w": round(avg_w),
+                "avg_pace_s": round(500.0 * span_s / span_m, 1) if span_m > 0 and span_s > 0 else None,
                 "elapsed_s": round(max(0.0, now - first.time)),
                 "strokes": len(strokes),
                 "power_w": round(statistics.fmean(stroke_power(s) for s in strokes[-3:])),

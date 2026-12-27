@@ -624,20 +624,17 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
         if m.get("heart_rate_bpm") and not hr_shown:
             head += f"  \u00b7  \u2665 {m['heart_rate_bpm']}"
         _curve_head(draw, m, head, True)
-        banner = (4, bottom + 3, WIDTH - 4, bottom + 23)
-        mid = (banner[1] + banner[3]) // 2
-        if cue:
-            draw.rounded_rectangle(banner, radius=7, fill=colour)
-            draw.text((WIDTH // 2, mid), text, font=_fit(draw, text, 18, WIDTH - 24, True), fill=BG, anchor="mm")
+        easy_band = (power_now(status, coach.get("steady_power_w")) or {}).get("colour", GREEN)
+        if recovering:
+            _banner(draw, bottom, "RECOVERY", BLUE, "nothing judged")
+        elif cue:
+            steady_w = coach.get("steady_power_w")
+            _banner(draw, bottom, "EASY", easy_band, f"your Easy {steady_w} W" if steady_w else "", text, colour)
+        elif drift and coach.get("cue"):  # judged (not learning), and nothing more pressing
+            _banner(draw, bottom, "EASY", easy_band, drift, sub_colour=AMBER)
         else:
-            draw.rounded_rectangle(banner, radius=7, fill=TILE)
             waiting = coach.get("waiting") or ("warming up" if coach.get("warming_up") else "learning your Easy stroke")
-            if recovering:
-                draw.text((WIDTH // 2, mid), "RECOVERY", font=font(16, True), fill=BLUE, anchor="mm")
-            elif drift and coach.get("cue"):  # judged (not learning), and nothing more pressing
-                draw.text((WIDTH // 2, mid), drift, font=_fit(draw, drift, 13, WIDTH - 24, False), fill=AMBER, anchor="mm")
-            else:
-                draw.text((WIDTH // 2, mid), waiting, font=font(13), fill=DIM, anchor="mm")
+            _banner(draw, bottom, "EASY", easy_band, waiting)
         return image
 
     tiles = [
@@ -901,12 +898,37 @@ def _curve_head(draw: ImageDraw.ImageDraw, m: dict, rest: str, bold: bool = Fals
         draw.text((x, 96), rest, font=f, fill=DIM)
 
 
+def _banner(draw: ImageDraw.ImageDraw, bottom: int, title: str, colour: tuple, sub: str = "",
+            badge: str | None = None, badge_colour: tuple | None = None, sub_colour: tuple = DIM) -> None:
+    """The banner under the curve (in the cue's place): a title in its colour with a stripe at its left,
+    a short line beside it when there is room, and the coach's verdict as a badge at the right. After
+    Oarlink's live page (David Versteeg)."""
+    box = (4, bottom + 2, WIDTH - 4, bottom + 25)
+    draw.rounded_rectangle(box, radius=6, fill=TILE)
+    draw.rounded_rectangle((4, box[1], 8, box[3]), radius=2, fill=colour)
+    mid = (box[1] + box[3]) // 2
+    bw = 0
+    if badge:
+        bf = font(12, True)
+        bw = int(draw.textlength(badge, font=bf)) + 14
+        draw.rounded_rectangle((box[2] - 3 - bw, box[1] + 3, box[2] - 3, box[3] - 3), radius=5, fill=badge_colour or FAINT)
+        draw.text((box[2] - 3 - bw / 2, mid), badge, font=bf, fill=BG if badge_colour else DIM, anchor="mm")
+    room = box[2] - 10 - bw - 13
+    tf = _fit(draw, title, 13, room, True)
+    draw.text((13, mid), title, font=tf, fill=colour, anchor="lm")
+    if sub:
+        x = 13 + draw.textlength(title, font=tf) + 7
+        sf = font(11)
+        if x + draw.textlength(sub, font=sf) <= box[2] - 10 - bw:  # beside a long cue: left out
+            draw.text((x, mid), sub, font=sf, fill=sub_colour, anchor="lm")
+
+
 def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
-    """During an effort: time and watts, a finish meter, and one cue."""
+    """During an effort: watts, rate and its time, each stroke's curve, the rhythm bar, and the banner:
+    the effort, its band and average, and the cue."""
     image, draw = _canvas()
     _hints(draw, "rowing", drill=bool((status or {}).get("drill")))
     live = status["coach"]["live"]
-    label = f"{live['intensity'].upper()} {live['index']}" if live.get("intensity") else f"INTERVAL {live['index']}"
     m = status.get("metrics") or {}
     wk = _workout(status)
     watts = wk["power_w"] if wk and wk.get("power_w") is not None else live["power_w"]
@@ -916,15 +938,18 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
         rate_label += "!"
     clock = workout_left(wk) if wk else format_time(live["elapsed_s"])
     _metrics_top(draw, [(str(watts), "WATTS", FG), (spm, rate_label, FG),
-                        (clock, "LEFT IN STEP" if wk else label, FG)], status, watts)
+                        (clock, "LEFT IN STEP" if wk else "TIME", FG)], status, watts)
     hr_shown = _hr_bottom(draw, status)
     bottom = 164 if hr_shown else 190
     # The force curve, as in the SmartRow app: each stroke over your steady shape (grey), the force
     # missing against steady filled in light grey. A shorter stroke ends before the steady curve does.
     stroke = live.get("stroke_curve") or live.get("curve") or []
     curve_colour = CUES.get(live.get("cue"), ("", FG))[1] if live.get("cue") else FG
-    _plot_curves(draw, (4, 92, WIDTH - 4, bottom), stroke, live.get("steady_curve") or [], curve_colour, "both",
-                 live.get("stall"), grid=force_scale(status))
+    rhythm = (status.get("coach") or {}).get("rhythm") if status.get("rowing") else None
+    _plot_curves(draw, (4, 92, WIDTH - 4, bottom - 17 if rhythm else bottom), stroke, live.get("steady_curve") or [],
+                 curve_colour, "both", live.get("stall"), grid=force_scale(status))
+    if rhythm:
+        _rhythm_bar(draw, (4, bottom - 13, WIDTH - 4, bottom), rhythm)
     note = []  # with a workout its step instead of the length note: the heading has room for one
     if not wk and live.get("balance") is not None and live.get("length_delta_cm") is not None:
         note.append(f"length {live['length_delta_cm']:+d} cm".replace("-", "\u2212"))
@@ -932,15 +957,12 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
         note.append(f"{wk['step']}/{wk['steps']} \u00b7 " + (f"{workout_target(wk)} W" if wk.get("target_w") is not None else "free"))
     _curve_head(draw, m, "  \u00b7  ".join(note))
 
-    text, colour = CUES.get(live.get("cue"), ("\u2026", DIM))
-    banner = (4, bottom + 3, WIDTH - 4, bottom + 23)
-    mid = (banner[1] + banner[3]) // 2
-    if colour == DIM:
-        draw.rounded_rectangle(banner, radius=7, fill=TILE)
-        draw.text((WIDTH // 2, mid), text, font=font(16, True), fill=DIM, anchor="mm")
-    else:
-        draw.rounded_rectangle(banner, radius=7, fill=colour)
-        draw.text((WIDTH // 2, mid), text, font=_fit(draw, text, 18, WIDTH - 24, True), fill=BG, anchor="mm")
+    text, colour = CUES.get(live.get("cue"), ("\u2026", None))
+    avg = live.get("avg_power_w", live["power_w"])
+    band = (power_now(status, avg) or {}).get("colour", FG)
+    title = f"{live['index']} \u00b7 {live['intensity'].upper()}" if live.get("intensity") else f"INTERVAL {live['index']}"
+    sub = f"avg {avg} W" + (f" \u00b7 {format_pace(round(live['avg_pace_s']))}" if live.get("avg_pace_s") else "")
+    _banner(draw, bottom, title, band, sub, text, colour)
     return image
 
 

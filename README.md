@@ -40,7 +40,7 @@ On top of the bridge, the Pi can coach your rowing (**PiRowingCoach**). It watch
 against your own Easy stroke and gives one short cue: **LOOKS GOOD**, **EARLIER PUSH**, **LONGER STROKES**,
 **STRONGER FINISH** or **BETTER TRANSITION**.
 
-<img src="docs/images/coach-floating-window.png" alt="Floating window during an effort: watts in their zone colour, stroke rate and time; Peloton-style power zone bar; the stroke's force curve over the Easy shape with a force scale; LOOKS GOOD; heart-rate zone box" width="300"> <img src="docs/images/coach-earlier-push.png" alt="The same view with an EARLIER PUSH cue: the stroke's peak comes later than the Easy shape's" width="300">
+<img src="docs/images/coach-floating-window.png" alt="Floating window during an effort: watts in their zone colour, stroke rate and time; Peloton-style power zone bar; the stroke's force curve over the Easy shape; the drive and recovery bar; the banner with the effort, its band, average power and pace, and LOOKS GOOD; heart-rate zone box" width="300"> <img src="docs/images/coach-earlier-push.png" alt="The same view with an EARLIER PUSH cue: the stroke's peak comes later than the Easy shape's" width="300">
 
 <img src="docs/images/coach-pi-screen.png" alt="The Pi's own screen with the same layout" width="400">
 
@@ -273,7 +273,7 @@ Common problems:
 | `tools/pose_video.py` | Form from a side-on video: body angles and timing for every stroke (MediaPipe pose tracking; for a laptop, not the Pi; `pip install -r requirements-video.txt`). `--strokes SESSION.strokes.json` lines the clip up with the session automatically. Aims for the angles and ratio, with their sources: [docs/form-targets.md](docs/form-targets.md). With `--out`, it also draws `pose-moments-<clip>.jpg`: three typical strokes at the catch, the finish and the knees starting to rise, with the skeleton and angles; add `--seat SESSION.seat.csv` for the lidar's seat position (`--no-pictures` to skip). `--trace` also saves every frame's hand, hip and shoulder positions for `sequence_check.py`. On Windows it blocks sleep while it runs and uses Best performance when plugged in or on battery at `--battery-min` % (default 50) or more, Balanced below that or at 15 %, then puts your power mode back (`--no-power-guard` to leave both alone; closing the lid still sleeps) |
 | `tools/sequence_check.py` | The drive's order for one session, from the seat sensor and the pulley together (`smartrow_bridge/sequence.py`; reads only): seat travel and the legs' share of the stroke (measured), how much of the handle's travel was done when the legs were flat and BioRow's rowing style factor (estimated: the pulley gives force by position, not time, so the handle's timing is worked out from the force curve and the drive time). `--pose DIR` compares the estimate with a filmed row (run `pose_video.py --trace`); `--fit` tunes the estimate to the video |
 | `tools/record_fields.py` | A session's raw pulley records (`<id>.records.csv`, saved by the bridge unless `SRB_RECORD_LOG=0`; passive, the forwarded bytes are untouched): record counts, the 100 m split times, and the unexplained `f` field against power, rate and heart rate |
-| `tools/calibration_workout.py` | Writes the calibration row as a FIT workout for the Pi: 5 min warm-up, 10 × (1 min LEGS FIRST, 1 min USUAL), 3 min cool-down, all at Easy (50–65 % of FTP) and 19–21 spm. A named step shows its name in a band for its first 8 s (after GO) and in the countdown, on the screen, web page and floating window; `sequence_check.py` then compares the steps by name |
+| `tools/calibration_workout.py` | Writes the calibration row as a FIT workout for the Pi: 5 min warm-up, 10 × (1 min LEGS FIRST, 1 min USUAL), 5 min cool-down (30 min in all), all at Easy (50–65 % of FTP) and 19–21 spm. A named step shows its name in a band for its first 8 s (after GO) and in the countdown, on the screen, web page and floating window; `sequence_check.py` then compares the steps by name |
 | `tools/drive_flag.py` | Drive and recovery times from the pulley's drive flag in a `sniff_pulley.py` log |
 
 - **Pass-through.** Every pulley notification is forwarded to the clone first, unchanged and in order; parsing
@@ -464,7 +464,7 @@ hardware: `python3 -m smartrow_bridge.display --preview /tmp/screens` (needs Pil
 The coach is called **PiRowingCoach**: the Pi (PiRower to your apps) with a rowing coach on it. Its name is
 on the Strava description's first line and on every picture it makes.
 
-<img src="docs/images/screen-interval.png" alt="Interval screen: watts, stroke rate and time, power zone bar, a stroke's force curve over the steady shape, a STRONGER FINISH cue and the heart-rate zone" width="320"> <img src="docs/images/screen-interval-summary.png" alt="Interval summary: average force curve against steady, finish, length and peak" width="320">
+<img src="docs/images/screen-interval.png" alt="Interval screen: watts, stroke rate and time, power zone bar, a stroke's force curve over the steady shape, the drive and recovery bar, the banner with the effort and a STRONGER FINISH cue, and the heart-rate zone" width="320"> <img src="docs/images/screen-interval-summary.png" alt="Interval summary: average force curve against steady, finish, length and peak" width="320">
 
 The pulley sends a force curve for every stroke (the SmartRow app draws it). The coach watches those curves
 for you while you row: it spots harder efforts by itself and tells you, in one word, when your stroke starts
@@ -1046,6 +1046,11 @@ Built on [bleak](https://github.com/hbldh/bleak) and [Bumble](https://github.com
 files are written with [fit-tool](https://pypi.org/project/fit-tool/) (Stages Cycling). The COROS strap's slow
 accept when it already serves other receivers was found in
 [Grupetto](https://github.com/madooroy/grupetto).
+
+The banner under the force curve on the screen, web page and floating window (what you're rowing, its average,
+and the coach's verdict at the right) is after the live page of [Oarlink](https://github.com/oarlink/oarlink)
+by David Versteeg, who also sent the stroke phases for pulleys without the drive flag (#3), the seat's top
+speed (#5) and a careful review of this code (#2).
 
 ## Licence
 

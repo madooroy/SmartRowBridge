@@ -281,7 +281,7 @@ class CalibrationWorkoutTest(unittest.TestCase):
         self.assertEqual(names[0], "WARM-UP")
         self.assertEqual(names[-1], "COOL-DOWN")
         self.assertEqual(names[1:-1], ["LEGS FIRST", "USUAL"] * 10)
-        self.assertEqual(round(w.total_s / 60), 28)
+        self.assertEqual(round(w.total_s / 60), 30)
         self.assertTrue(all((s.low_pct, s.high_pct, s.spm_low, s.spm_high) == (50, 65, 19, 21) for s in w.steps))
         # the Pi turns the % into watts at its FTP, and the screens get each step's name
         p = workout.Player(w)

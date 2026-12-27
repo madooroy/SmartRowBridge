@@ -4,7 +4,7 @@
 
     python3 tools/calibration_workout.py [OUT.fit] [--rounds 10] [--minutes 1]
 
-About 28 minutes: 5 min WARM-UP, then ROUNDS x (LEGS FIRST, USUAL) of MINUTES each, then 3 min
+30 minutes: 5 min WARM-UP, then ROUNDS x (LEGS FIRST, USUAL) of MINUTES each, then 5 min
 COOL-DOWN. Every step at Easy (50-65 % of your FTP, which the Pi turns into watts when the workout
 starts) and 19-21 strokes a minute, so the two kinds of stroke differ only in their order. The step
 names show on the screens (LEGS FIRST in a band as each step begins, and in the countdown), and are
@@ -26,7 +26,7 @@ from smartrow_bridge import workout  # noqa: E402
 
 EASY_PCT = (50, 65)  # % of FTP: inside Easy (coach.FTP_BOUNDS_PCT: 44-72 %)
 RATE_SPM = (19, 21)
-WARMUP_S, COOLDOWN_S = 300, 180
+WARMUP_S, COOLDOWN_S = 300, 300
 
 
 def steps(rounds: int, minutes: float) -> list[tuple[str, float, int]]:
