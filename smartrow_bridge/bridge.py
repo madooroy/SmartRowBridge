@@ -19,6 +19,8 @@ if TYPE_CHECKING:  # imported for real in run(), in the background (see _load_pe
 
 log = logging.getLogger(__name__)
 
+READ_AHEAD_CHECK_S = 30.0  # between rows, how often the saved sessions are checked for changes
+
 
 def _load_peripheral_module():
     """Import the Bumble side (~1 s on a Pi 4). Runs in a thread while the pulley scan runs."""
@@ -286,6 +288,18 @@ class Bridge:
             drill=self.recorder.drill_on() if self.recorder else False,
         )
 
+    def _spawn_thread(self, fn, *args) -> None:
+        """fn(*args) in a thread, its task kept until done; a failure is logged."""
+        async def run():
+            try:
+                await asyncio.to_thread(fn, *args)
+            except Exception:  # noqa: BLE001
+                log.exception("%s failed", getattr(fn, "__name__", fn))
+        task = asyncio.get_running_loop().create_task(run())
+        self._threads = getattr(self, "_threads", set())
+        self._threads.add(task)
+        task.add_done_callback(self._threads.discard)
+
     def _read_ahead(self) -> None:
         """Refresh the reference cache in a thread (kept until done)."""
         ref = getattr(self, "reference", None)
@@ -362,6 +376,9 @@ class Bridge:
         path = self.cfg.status_file
         failed = False
         self._status_now = asyncio.Event()
+        last_check = 0.0
+        if self.recorder is not None:  # discarded sessions past their days, even if none is discarded again
+            self._spawn_thread(sessions.prune_discarded, self.cfg.session_dir)
         while True:
             try:
                 self._handle_request()
@@ -382,6 +399,15 @@ class Bridge:
                         self._read_ahead()  # rowing has stopped: the next session's reference, in a thread
                 except Exception:  # noqa: BLE001 - nor may the session summary
                     log.exception("Session summary failed")
+            now = time.monotonic()
+            if getattr(self, "reference", None) is not None and now - last_check >= READ_AHEAD_CHECK_S:
+                last_check = now  # saved sessions changed (an upload mark, Done, a tool): read ahead again
+                idle = self.recorder is None or self.recorder.current() is None or self.recorder.completed()
+                try:
+                    if idle and self.reference.stale():
+                        self._read_ahead()
+                except Exception:  # noqa: BLE001
+                    log.exception("Checking the saved sessions failed")
             if self.seat_writer is not None:
                 try:
                     self.seat_writer.update(self.recorder.current())

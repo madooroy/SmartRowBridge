@@ -7,8 +7,8 @@
 # 20:35. Wi-Fi power saving was already off. The mesh (Deco) seems to stop serving the Pi without telling
 # it, so the Pi never reconnects by itself.
 #
-# What: check the router answers: a ping, or, for routers that don't answer ping, an ARP reply (arping,
-# if installed) or the kernel's own neighbour entry for it being REACHABLE. After FAILS_BEFORE_RECONNECT
+# What: check the router answers: a ping, or, for routers that have never answered ping since the Pi
+# started, an ARP reply (arping, if installed) or the kernel's own neighbour entry for it being REACHABLE. After FAILS_BEFORE_RECONNECT
 # failed minutes in a row, reconnect Wi-Fi (and say so in the log); if that doesn't bring the router
 # back, try again at the next failures. Nothing happens while the router answers, when the Pi isn't on
 # Wi-Fi (no default route through wlan0), or with SRB_WIFI_WATCHDOG=off (in /etc/default/smartrow-bridge).
@@ -25,8 +25,15 @@ if [[ -z "$gw" ]]; then
     exit 0  # not on Wi-Fi (or no address yet): NetworkManager is already working on it
 fi
 mkdir -p "$(dirname "$STATE")"
+PINGS="$STATE.pings"  # there once the router has answered a ping (since the Pi started)
 router_answers() {
-    ping -c 3 -W 2 -I "$IFACE" "$gw" >/dev/null 2>&1 && return 0
+    if ping -c 3 -W 2 -I "$IFACE" "$gw" >/dev/null 2>&1; then
+        : > "$PINGS"
+        return 0
+    fi
+    # A router that answers ping isn't taken as answering by ARP alone (a mesh node can answer ARP
+    # for it while the path behind is gone): the fallbacks are for routers that never answer ping.
+    [[ -e "$PINGS" ]] && return 1
     if command -v arping >/dev/null 2>&1; then
         arping -c 2 -w 3 -I "$IFACE" "$gw" >/dev/null 2>&1 && return 0
     fi

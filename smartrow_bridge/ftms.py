@@ -124,48 +124,68 @@ class Totals:
       totals pass through as they are.
     """
 
+    FIELDS = ("distance_m", "stroke_count", "elapsed_s")
+
     def __init__(self) -> None:
         self.active = False  # adjusting (after a reset or a carried-over restart)
-        self.base = RowingMetrics()  # subtracted: the pulley's totals at the reset (or 0 after a restart)
-        self.carry = (0, 0, 0)  # added: distance, strokes, elapsed already sent before the pulley started over
+        self.base = dict.fromkeys(self.FIELDS, 0)  # subtracted: the pulley's totals at the reset (0 after a restart)
+        self.carry = dict.fromkeys(self.FIELDS, 0)  # added: what was already sent before the pulley started over
         self._prev: RowingMetrics | None = None  # the pulley's totals last time
+        self._last_sent = dict.fromkeys(self.FIELDS, 0)
+        self._following = False  # a fitness app was following last time
         self._power_sum = 0.0
         self._power_n = 0
         self._last_count = 0
 
+    def _clear(self) -> None:
+        self.active = False
+        self.base, self.carry = dict.fromkeys(self.FIELDS, 0), dict.fromkeys(self.FIELDS, 0)
+        self._power_sum, self._power_n = 0.0, 0
+
     def reset(self, m: RowingMetrics) -> None:
-        self.active, self.base, self.carry = True, dataclasses.replace(m), (0, 0, 0)
+        self.active = True
+        self.base = {f: getattr(m, f) for f in self.FIELDS}
+        self.carry = dict.fromkeys(self.FIELDS, 0)
         self._power_sum, self._power_n, self._last_count = 0.0, 0, m.stroke_count
 
     def view(self, m: RowingMetrics, carry_over: bool = False) -> RowingMetrics:
+        """carry_over: a fitness app is following now. When none is any more, a Reset is over too, so
+        the next app gets the pulley's own totals."""
         prev, self._prev = self._prev, dataclasses.replace(m)
-        started_over = prev is not None and (m.distance_m < prev.distance_m or m.stroke_count < prev.stroke_count
-                                             or m.elapsed_s < prev.elapsed_s)
-        if started_over:
-            if carry_over:  # a fitness app is following: carry on from what it was last sent
-                last = self._sent(prev)
-                self.carry = (last.distance_m, last.stroke_count, last.elapsed_s)
-                self.base, self.active, self._last_count = RowingMetrics(), True, 0  # strokes since count
-                if not self._power_n and prev.avg_power_w and prev.stroke_count:  # keep the average so far
+        if self._following and not carry_over:
+            self._clear()
+        self._following = carry_over
+        # The fields don't start over together (distance comes with every record, elapsed with 'a',
+        # the stroke count with 'd'), so each is carried on its own, as it drops.
+        for f in self.FIELDS:
+            if prev is None or getattr(m, f) >= getattr(prev, f):
+                continue
+            if not carry_over:
+                self._clear()
+                break
+            if not self.active:  # carrying from here: the average so far, and no stroke counted twice
+                self._last_count = prev.stroke_count
+                if not self._power_n and prev.avg_power_w and prev.stroke_count:
                     self._power_sum, self._power_n = float(prev.avg_power_w) * prev.stroke_count, prev.stroke_count
-            else:
-                self.active, self.base, self.carry = False, RowingMetrics(), (0, 0, 0)
-                self._power_sum, self._power_n = 0.0, 0
+            self.carry[f], self.base[f], self.active = self._last_sent[f], 0, True
+            if f == "stroke_count":
+                self._last_count = 0  # strokes since the pulley started over
         if not self.active:
+            self._last_sent = {f: getattr(m, f) for f in self.FIELDS}
             return m
         if m.stroke_count != self._last_count:  # one power reading per stroke
             self._last_count = m.stroke_count
             self._power_sum += m.power_w
             self._power_n += 1
-        return self._sent(m)
+        sent = self._sent(m)
+        self._last_sent = {f: getattr(sent, f) for f in self.FIELDS}
+        return sent
 
     def _sent(self, m: RowingMetrics) -> RowingMetrics:
-        if not self.active:
-            return m
-        b, (cd, cs, ce) = self.base, self.carry
-        distance = cd + max(0, m.distance_m - b.distance_m)
-        elapsed = ce + max(0, m.elapsed_s - b.elapsed_s)
+        b, c = self.base, self.carry
+        total = {f: c[f] + max(0, getattr(m, f) - b[f]) for f in self.FIELDS}
+        distance, elapsed = total["distance_m"], total["elapsed_s"]
         return dataclasses.replace(
-            m, distance_m=distance, stroke_count=cs + max(0, m.stroke_count - b.stroke_count), elapsed_s=elapsed,
+            m, distance_m=distance, stroke_count=total["stroke_count"], elapsed_s=elapsed,
             avg_pace_s_per_500m=(elapsed * 500.0 / distance) if distance > 0 else 0,
             avg_power_w=(self._power_sum / self._power_n) if self._power_n else 0)

@@ -144,6 +144,7 @@ class SeatSensor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._ignored: set[str] = set()  # ports found not to be a TF-Luna (until unplugged)
+        self._lidar: set[str] = set()  # ports that have sent TF-Luna readings: never ignored (until unplugged)
         self._adapter = adapter
         self._first: str | None = None  # a port that went silent: tried again first
         self.reopened = 0  # times the port was reopened after going silent
@@ -181,6 +182,7 @@ class SeatSensor:
             return [self.setting]
         ports = self._ports()
         self._ignored &= set(ports)  # unplugged: look at it again if it comes back
+        self._lidar &= set(ports)
         out = []
         for p in ports:
             if p in self._ignored:
@@ -223,7 +225,12 @@ class SeatSensor:
                 found = self._probe(port)
                 if found:
                     break
-                if self.setting.lower() == "auto":
+                if port in self._lidar:  # the lidar, stalled for longer: tried again every RETRY_S
+                    if self._first == port:
+                        log.warning("Seat sensor: still no readings from %s; trying it again every %d s",
+                                    port, RETRY_S)
+                        self._first = None  # logged again when it answers
+                elif self.setting.lower() == "auto":
                     self._ignored.add(port)
                     log.info("Seat sensor: %s is not a TF-Luna lidar; left alone", port)
             if not found:
@@ -235,6 +242,7 @@ class SeatSensor:
                 continue
             ser, parser = found
             self.port = port
+            self._lidar.add(port)
             warned = False
             if self._first != port:
                 log.info("Seat sensor: TF-Luna lidar on %s", os.path.realpath(port))

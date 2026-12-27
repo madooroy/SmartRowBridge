@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -549,6 +550,23 @@ class ReferenceCacheTest(unittest.TestCase):
             self.assertEqual(len(calls), 3)
 
 
+    def test_a_cached_reference_still_expires(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = tmp.name
+        now = time.time()
+        sessions.save(d, {"id": "2026-11-26T0700", "started_at": now - 29.5 * 86400,
+                          "fresh_easy": {"curve": [100] * 24, "power_w": 110}})
+        cache = sessions.ReferenceCache(d, 30)
+        self.assertEqual(cache.get()["session"], "2026-11-26T0700")
+        self.assertFalse(cache.stale())
+        with mock.patch.object(sessions.time, "time", return_value=now + 86400):  # a day later, no row
+            self.assertTrue(cache.stale())
+            self.assertIsNone(cache.get())  # too old now, as the uncached read says
+        sessions.save(d, {"id": "2026-11-27T0700", "started_at": now})
+        self.assertTrue(cache.stale())  # a session saved since
+
+
 class CoachFtpTest(unittest.TestCase):
     def test_an_ftp_arriving_mid_row_waits_for_the_next_session(self):
         from tests.test_coach import STEADY
@@ -561,6 +579,15 @@ class CoachFtpTest(unittest.TestCase):
         self.assertEqual((r.coach.ftp, r.coach.w_prime), (200, w_before))
         r.coach.reset()  # the next session
         self.assertEqual((r.coach.ftp, r.coach.w_prime), (180, 12000))
+
+    def test_a_first_ftp_mid_row_is_used_at_once(self):
+        """The network came up after rowing began: with no FTP yet, the first one counts now."""
+        from tests.test_coach import STEADY
+        r = Rower()
+        r.row(30, 110, STEADY, 115)
+        self.assertIsNone(r.coach.ftp)
+        self.assertTrue(r.coach.set_ftp(200, 15000))
+        self.assertEqual((r.coach.ftp, r.coach.w_prime), (200, 15000))
 
 
 class ForcePointsTest(unittest.TestCase):

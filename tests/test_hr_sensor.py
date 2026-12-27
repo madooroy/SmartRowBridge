@@ -154,6 +154,27 @@ class ViewsByDeviceTest(unittest.TestCase):
         p._legacy_advertising = True  # one combined advertisement: everything shows
         self.assertEqual(hidden(conn("F2:53:52:4F:57:31/P")), set())
 
+    def test_device_information_shows_on_every_device(self):
+        from smartrow_bridge import gatt_views
+        from smartrow_bridge.gatt_spec import CharSpec, ServiceSpec
+        dis = ServiceSpec("0000180a-0000-1000-8000-00805f9b34fb",
+                          [CharSpec("00002a29-0000-1000-8000-00805f9b34fb", 0x20, frozenset({"read"}))])
+        p = peripheral(services=pulley_services() + [dis])
+        services = p._build_services()
+        handle = 1
+        for s in services:
+            s.handle = handle
+            handle += 1 + 2 * len(s.characteristics)
+            s.end_group_handle = handle - 1
+        p.device = SimpleNamespace(gatt_server=object())
+        with mock.patch.object(gatt_views, "install") as install:
+            p._install_views(services)
+        hidden = install.call_args.args[1]
+        info = next(s for s in services if "180A" in str(s.uuid).upper())
+        conn = lambda own: SimpleNamespace(self_address=own)  # noqa: E731
+        for own in ("F2:53:52:4F:57:31/P", "F2:53:52:4F:57:32/P", "F2:53:52:4F:57:33/P"):
+            self.assertFalse(gatt_views.handles(info) & hidden(conn(own)), own)
+
     def test_only_the_smartrow_address_counts_as_the_smartrow_app(self):
         p = peripheral()
         p._build_services()
@@ -236,6 +257,36 @@ class FtmsResetTest(unittest.TestCase):
         t2.view(before)
         fresh = RowingMetrics(distance_m=12, stroke_count=1, elapsed_s=4)
         self.assertIs(t2.view(fresh), fresh)
+
+    def test_fields_that_start_over_one_at_a_time_are_each_carried_once(self):
+        """Distance comes with every record, elapsed with 'a', strokes with 'd': after a restart the
+        FTMS tick can see distance at 0 while elapsed and strokes are still the old ones."""
+        from smartrow_bridge import ftms
+        from smartrow_bridge.protocol import RowingMetrics
+        t = ftms.Totals()
+        t.view(RowingMetrics(distance_m=1000, stroke_count=300, elapsed_s=600, avg_power_w=120, power_w=120),
+               carry_over=True)
+        out = t.view(RowingMetrics(distance_m=0, stroke_count=300, elapsed_s=600, power_w=0), carry_over=True)
+        self.assertEqual((out.distance_m, out.stroke_count, out.elapsed_s), (1000, 300, 600))
+        self.assertAlmostEqual(out.avg_power_w, 120)  # no 0 W stroke counted
+        out = t.view(RowingMetrics(distance_m=3, stroke_count=300, elapsed_s=1, power_w=0), carry_over=True)
+        self.assertEqual((out.distance_m, out.stroke_count, out.elapsed_s), (1003, 300, 601))
+        out = t.view(RowingMetrics(distance_m=8, stroke_count=1, elapsed_s=3, power_w=100), carry_over=True)
+        self.assertEqual((out.distance_m, out.stroke_count, out.elapsed_s), (1008, 301, 603))
+        self.assertAlmostEqual(out.avg_power_w, (120 * 300 + 100) / 301, places=3)
+
+    def test_a_reset_ends_when_the_app_leaves(self):
+        from smartrow_bridge import ftms
+        from smartrow_bridge.protocol import RowingMetrics
+        t = ftms.Totals()
+        t.view(RowingMetrics(distance_m=1000, stroke_count=100, elapsed_s=300), carry_over=True)
+        t.reset(RowingMetrics(distance_m=1000, stroke_count=100, elapsed_s=300))
+        out = t.view(RowingMetrics(distance_m=1100, stroke_count=110, elapsed_s=330), carry_over=True)
+        self.assertEqual(out.distance_m, 100)
+        m = RowingMetrics(distance_m=1200, stroke_count=120, elapsed_s=360)
+        self.assertIs(t.view(m, carry_over=False), m)  # the app left
+        m = RowingMetrics(distance_m=1300, stroke_count=130, elapsed_s=390)
+        self.assertIs(t.view(m, carry_over=True), m)  # the next app gets the pulley's own
 
     def test_reset_at_the_start(self):
         from smartrow_bridge import ftms

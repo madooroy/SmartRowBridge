@@ -37,6 +37,8 @@ from . import advertising, ftms, gatt_views
 from .gatt_spec import CharSpec, PulleySnapshot, short_uuid
 from .protocol import RowingMetrics
 
+DEVICE_INFORMATION_SERVICE_UUID_16 = 0x180A
+
 log = logging.getLogger(__name__)
 
 MAX_CONNECTIONS = 2
@@ -185,7 +187,9 @@ class BridgePeripheral:
         ftms_uuid = UUID.from_16_bits(ftms.FTMS_SERVICE_UUID_16)
         hr_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == hr_uuid))
         ftms_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid == ftms_uuid))
-        clone_handles = set().union(set(), *(gatt_views.handles(s) for s in services if s.uuid not in (hr_uuid, ftms_uuid)))
+        dis_uuid = UUID.from_16_bits(DEVICE_INFORMATION_SERVICE_UUID_16)  # shown to every device, as before
+        clone_handles = set().union(set(), *(gatt_views.handles(s) for s in services
+                                             if s.uuid not in (hr_uuid, ftms_uuid, dis_uuid)))
         clone_address, fitness_address = self.clone_address.upper(), self.fitness_address.upper()
         hr_address = self.hr_sensor[0].upper() if self.hr_sensor else None
 
@@ -306,9 +310,15 @@ class BridgePeripheral:
         self._spawn(self._answer_control_point(connection, response, status))
 
     async def _answer_control_point(self, connection: Connection, response: bytes, status: bytes | None) -> None:
-        await self.device.indicate_subscriber(connection, self._control_point, response)
+        try:
+            await self.device.indicate_subscriber(connection, self._control_point, response)
+        except Exception as e:  # the app didn't confirm (gone, or not subscribed): the status still goes out
+            log.debug("FTMS control point answer to %s not confirmed: %s", connection.peer_address, e)
         if status is not None:
-            await self.device.notify_subscribers(self._machine_status, status)
+            try:
+                await self.device.notify_subscribers(self._machine_status, status)
+            except Exception as e:
+                log.debug("FTMS machine status not sent: %s", e)
 
     def _spawn(self, coro) -> asyncio.Task:
         """A task kept until it finishes (asyncio holds only a weak reference to it)."""

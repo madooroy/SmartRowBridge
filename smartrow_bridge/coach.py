@@ -794,9 +794,10 @@ class IntervalCoach:
 
     def set_ftp(self, ftp: float | None, w_prime: float | None = None) -> bool:
         """An FTP (and W') read while the bridge runs (intervals.icu). Used at once before the first
-        stroke; arriving mid-row, kept for the next session, so the intensity bands and where an
-        effort starts don't move under the rower. Returns whether it applies now."""
-        if self.strokes_total:
+        stroke, or mid-row when there was none yet (the network came up after rowing began); a change
+        arriving mid-row is kept for the next session, so the intensity bands and where an effort
+        starts don't move under the rower. Returns whether the FTP applies now."""
+        if self.strokes_total and self.ftp:
             if ftp:
                 self._pending_ftp = ftp
             if w_prime:
@@ -804,6 +805,8 @@ class IntervalCoach:
             return False
         if ftp:
             self.ftp = ftp
+            if self.workout is not None and self.workout.started and not self.workout.ftp:
+                self.workout.ftp, self.workout.workout = ftp, self.workout.workout.with_ftp(ftp)
         if w_prime:
             self.w_prime = w_prime
         return True

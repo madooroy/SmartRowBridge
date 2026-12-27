@@ -76,19 +76,18 @@ install -d -m 1733 /var/lib/smartrow-bridge/update
 if [[ ! -f /etc/default/smartrow-bridge ]]; then
     install -m 644 deploy/smartrow-bridge.env /etc/default/smartrow-bridge
 fi
+FIRST_INSTALL=no
+[[ -f /etc/systemd/system/smartrow-bridge.service ]] || FIRST_INSTALL=yes
 install -m 644 deploy/smartrow-bridge.service /etc/systemd/system/smartrow-bridge.service
 
-# Restarted to run the new code only if it was running; a bridge stopped on purpose (for a test) stays
-# stopped, and a first install starts it.
-start_or_restart() {
-    if ! systemctl is-enabled --quiet "$1" 2>/dev/null; then
-        systemctl enable --now "$1"
-    else
-        systemctl try-restart "$1"
-    fi
-}
+# A first install enables and starts the bridge. After that it is restarted to run the new code only
+# if it was running: a bridge stopped (or disabled) on purpose stays that way.
 systemctl daemon-reload
-start_or_restart smartrow-bridge.service
+if [[ $FIRST_INSTALL == yes ]]; then
+    systemctl enable --now smartrow-bridge.service
+else
+    systemctl try-restart smartrow-bridge.service
+fi
 
 # Wi-Fi watchdog (tools/wifi_watchdog.sh): once a minute, reconnect Wi-Fi if the router stops answering.
 sed -e "s|@REPO@|$PWD|g" deploy/smartrow-wifi-watchdog.service > /etc/systemd/system/smartrow-wifi-watchdog.service

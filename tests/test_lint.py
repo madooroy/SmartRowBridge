@@ -25,7 +25,8 @@ class ShellScriptsTest(unittest.TestCase):
 class WifiWatchdogTest(unittest.TestCase):
     """tools/wifi_watchdog.sh with stand-ins for ping, arping, ip and nmcli."""
 
-    def run_watchdog(self, ping_ok: bool, neigh: str, arping: bool | None = None, env_extra=None):
+    def run_watchdog(self, ping_ok: bool, neigh: str, arping: bool | None = None, env_extra=None,
+                     pinged_before: bool = False):
         import tempfile
         d = Path(tempfile.mkdtemp())
         bin_dir = d / "bin"
@@ -44,6 +45,8 @@ class WifiWatchdogTest(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         state = d / "state"
         state.write_text("1\n")  # one failed minute already: the next failure reconnects
+        if pinged_before:
+            (d / "state.pings").write_text("")
         env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "SRB_WIFI_STATE": str(state), **(env_extra or {})}
         out = subprocess.run(["bash", str(ROOT / "tools/wifi_watchdog.sh")], env=env, capture_output=True, text=True)
         log = (d / "nmcli.log").read_text() if (d / "nmcli.log").exists() else ""
@@ -55,6 +58,14 @@ class WifiWatchdogTest(unittest.TestCase):
         self.assertIn("answers again", out)
         out, nmcli, _ = self.run_watchdog(ping_ok=False, neigh="FAILED", arping=True)
         self.assertEqual(nmcli, "")
+
+    def test_arp_alone_doesnt_count_for_a_router_that_answers_ping(self):
+        out, nmcli, _ = self.run_watchdog(ping_ok=False, neigh="REACHABLE", arping=True, pinged_before=True)
+        self.assertIn("disconnect wlan0", nmcli)
+
+    def test_settings_file_is_read(self):
+        unit = (ROOT / "deploy/smartrow-wifi-watchdog.service").read_text()
+        self.assertIn("EnvironmentFile=-/etc/default/smartrow-bridge", unit)
 
     def test_router_gone_reconnects(self):
         out, nmcli, state = self.run_watchdog(ping_ok=False, neigh="FAILED", arping=False)

@@ -54,9 +54,13 @@ class RestTest(unittest.TestCase):
         self.assertEqual(len(scans), 1)  # looked for again after REST_HOLD_S: a pull wakes it
 
     def test_kept_while_the_smartrow_app_is_attached(self):
-        link, client, scans = self.run_link(idle_s=99999, rest_after_s=600, app_attached=True)
+        link, client, scans = self.run_link(idle_s=3000, rest_after_s=600, app_attached=True)
         self.assertEqual(client.before_stop, 0)
         self.assertFalse(link.resting)
+
+    def test_let_go_anyway_after_an_hour_with_the_app_left_attached(self):
+        link, client, scans = self.run_link(idle_s=3700, rest_after_s=600, app_attached=True)
+        self.assertTrue(link.resting)
 
     def test_kept_while_rowing_or_when_off(self):
         for idle, after in ((30, 600), (99999, 0)):

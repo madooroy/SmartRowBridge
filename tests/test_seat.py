@@ -180,6 +180,25 @@ class SensorTest(unittest.TestCase):
         self.assertGreaterEqual(s.reopened, 2)
         self.assertEqual(set(opened), {"/dev/ttyUSB0"})
 
+    def test_a_long_stall_in_auto_keeps_the_lidar(self):
+        """In auto, a lidar that stays silent through the reopen's probe is tried again, not left alone."""
+        opened = []
+
+        def opener(port):
+            opened.append(port)
+            if len(opened) in (2, 3):
+                return FakePort(b"")  # still stalled at the reopen and at the next try
+            return FakePort(b"".join(frame(60) for _ in range(30)))
+
+        s = seat.SeatSensor("auto", opener=opener, ports=lambda: ["/dev/ttyUSB0"], adapter=lambda p: True)
+        with mock.patch.object(seat, "PROBE_S", 0.05), mock.patch.object(seat, "SILENT_S", 0.1), \
+                mock.patch.object(seat, "REOPEN_S", 0.0), mock.patch.object(seat, "RETRY_S", 0.05), \
+                mock.patch.object(seat, "PROBE_FRAMES", 1):
+            s.start()
+            self.assertTrue(self.wait_for(lambda: len(opened) >= 4))
+            s.stop()
+        self.assertNotIn("/dev/ttyUSB0", s._ignored)
+
     def test_a_stalled_lidar_in_auto_is_tried_first_again(self):
         s = seat.SeatSensor("auto", ports=lambda: ["/dev/a", "/dev/b"], adapter=lambda p: True)
         s._first = "/dev/b"

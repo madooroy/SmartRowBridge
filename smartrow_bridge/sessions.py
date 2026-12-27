@@ -343,17 +343,27 @@ def discard_files(directory: str, session: str, now: float | None = None) -> Non
         return
     now = time.time() if now is None else now
     bin_dir = Path(directory) / DISCARDED_DIR
-    try:
-        bin_dir.mkdir(exist_ok=True)
-        os.chmod(bin_dir, 0o755)
-        for name in SESSION_FILES:
-            src = Path(directory) / name.format(session)
-            if src.exists():
-                shutil.move(str(src), str(bin_dir / src.name))
-                os.utime(bin_dir / src.name, (now, now))  # kept from when it was discarded
-    except OSError as exc:
-        log.warning("Could not keep discarded session %s (%s); deleted it", session, exc)
-        delete(directory, session)
+    with RECORD_LOCK:  # not while the uploader is noting a result in it (it would be saved again)
+        try:
+            bin_dir.mkdir(exist_ok=True)
+            os.chmod(bin_dir, 0o755)
+            for name in SESSION_FILES:
+                src = Path(directory) / name.format(session)
+                if src.exists():
+                    shutil.move(str(src), str(bin_dir / src.name))
+                    os.utime(bin_dir / src.name, (now, now))  # kept from when it was discarded
+        except OSError as exc:
+            log.warning("Could not keep discarded session %s (%s); deleted it", session, exc)
+            delete(directory, session)
+            return
+    prune_discarded(directory, now)
+
+
+def prune_discarded(directory: str, now: float | None = None) -> None:
+    """Remove discarded sessions older than DISCARDED_KEEP_DAYS (at each discard, and when the bridge starts)."""
+    now = time.time() if now is None else now
+    bin_dir = Path(directory) / DISCARDED_DIR
+    if not bin_dir.is_dir():
         return
     for old in bin_dir.iterdir():
         try:
@@ -432,13 +442,24 @@ class ReferenceCache:
     """latest_fresh_easy, read ahead in a thread between rows (refresh), so a new coach session
     doesn't read every saved session on the event loop when it starts. get() returns the copy while
     the saved sessions are as they were when it was read (by the newest file's name and time, which
-    costs a directory listing, not a read), else reads them itself, as before."""
+    costs a directory listing, not a read) and the reference isn't past max_age_days, else reads
+    them itself, as before. An upload mark changes the newest file's time too, so the bridge also
+    reads ahead again whenever stale() while no one is rowing."""
 
     def __init__(self, directory: str, max_age_days: float) -> None:
         self.directory, self.max_age_days = directory, max_age_days
         self._lock = threading.Lock()
         self._key: tuple | None = None
         self._value: dict | None = None
+        self._started: float | None = None  # when the reference's session was rowed
+
+    def _expired(self, started: float | None) -> bool:
+        return started is not None and time.time() - started > self.max_age_days * 86400
+
+    def stale(self) -> bool:
+        with self._lock:
+            key, started = self._key, self._started
+        return key is None or key != self._state() or self._expired(started)
 
     def _state(self) -> tuple:
         files = sorted(p for p in Path(self.directory).glob("*.json") if ID_PATTERN.match(p.stem))
@@ -452,14 +473,17 @@ class ReferenceCache:
     def refresh(self) -> dict | None:
         key = self._state()
         value = latest_fresh_easy(self.directory, max_age_days=self.max_age_days)
+        started = None
+        if value:
+            started = (read_session(self.directory, value["session"]) or {}).get("started_at")
         with self._lock:
-            self._key, self._value = key, value
+            self._key, self._value, self._started = key, value, started
         return value
 
     def get(self) -> dict | None:
         with self._lock:
-            key, value = self._key, self._value
-        if key is not None and key == self._state():
+            key, value, started = self._key, self._value, self._started
+        if key is not None and key == self._state() and not self._expired(started):
             return value
         return self.refresh()
 

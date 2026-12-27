@@ -224,7 +224,9 @@ Common problems:
 - **The Pi drops off Wi-Fi** (screen wakes, but nothing reaches it): a mesh router can stop serving the Pi
   without telling it, so it never reconnects by itself. A watchdog installed by `install.sh`
   (`smartrow-wifi-watchdog.timer`) pings the router once a minute and reconnects Wi-Fi after two failed
-  minutes; `journalctl -u smartrow-wifi-watchdog --since today` shows what it did. On a TP-Link Deco, also
+  minutes (a router that has never answered a ping counts as answering when it answers ARP);
+  `journalctl -u smartrow-wifi-watchdog --since today` shows what it did. `SRB_WIFI_WATCHDOG=off` in
+  `/etc/default/smartrow-bridge` turns it off. On a TP-Link Deco, also
   consider turning off Mesh Technology for the Pi in the Deco app (it then stays on one Deco).
 
 ## Settings
@@ -419,8 +421,9 @@ without a phone:
 - **Pulley rest:** after 10 minutes without rowing the bridge lets go of the pulley, which switches itself
   off about a minute later, saving its batteries (the status screen shows *Resting - pull the handle*). A
   pull of the handle wakes it and it reconnects within a few seconds, as from cold (for 90 s after letting
-  go, while the pulley switches off, it isn't looked for). `SRB_PULLEY_REST_S` sets the time (`0` = keep it
-  connected).
+  go, while the pulley switches off, it isn't looked for). While the SmartRow app is attached the pulley is
+  kept, so the app's totals don't start over, up to an hour without rowing. `SRB_PULLEY_REST_S` sets the
+  time (`0` = keep it connected).
 - **Screen sleep:** the screen goes dark after an hour with nothing happening: no rowing, no button, nothing
   newly connected, nothing left to upload. A connection that just stays up (Peloton left open on the
   iPad, the heart-rate strap) doesn't keep it on; something connecting wakes it. The LED stays on, so a dark screen with a lit LED is asleep, not switched off. Start rowing

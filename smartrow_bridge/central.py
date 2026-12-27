@@ -31,6 +31,7 @@ REST_CHECK_S = 15.0
 SCAN_WINDOW_S = 10.0  # the pulley is scanned for in windows this long ...
 SCAN_GAP_S = 0.5  # ... with this gap between, for the heart-rate strap's scans
 REST_HOLD_S = 90.0
+KEEP_AWAKE_MAX_S = 3600.0  # the SmartRow app left attached with no rowing for this long: let go anyway
 CONNECT_TIMEOUT_S = 10.0
 WRITE_TIMEOUT_S = 5.0  # a write that takes longer is given up, so later writes aren't held up
 WRITE_GAP_S = 0.03  # spacing between single-byte command writes
@@ -61,7 +62,7 @@ class PulleyLink:
         self.rest_after_s = 0.0  # 0: never let go of an idle pulley
         self.idle_s: Callable[[], float] = lambda: 0.0  # seconds without rowing (set by the bridge)
         # True while something needs the pulley even without rowing (the SmartRow app attached to the
-        # copy): it is then not let go of (set by the bridge)
+        # copy): it is then not let go of, up to KEEP_AWAKE_MAX_S without rowing (set by the bridge)
         self.keep_awake: Callable[[], bool] = lambda: False
         self.resting = False  # let go of while idle: waiting for a pull of the handle
         self.scan_lock = asyncio.Lock()  # shared with the heart rate strap: one scan at a time
@@ -226,8 +227,9 @@ class PulleyLink:
                         try:
                             await asyncio.wait_for(self._disconnected.wait(), REST_CHECK_S)
                         except asyncio.TimeoutError:
-                            if self.rest_after_s > 0 and self.idle_s() >= self.rest_after_s \
-                                    and not self.keep_awake():
+                            idle = self.idle_s()
+                            if self.rest_after_s > 0 and idle >= self.rest_after_s \
+                                    and (not self.keep_awake() or idle >= max(KEEP_AWAKE_MAX_S, self.rest_after_s)):
                                 rest = True
                                 break
                             continue
