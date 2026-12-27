@@ -84,7 +84,7 @@ def own_host(host: str) -> bool:
     listed in SRB_WEB_HOSTS. Another name (a site that points its own name at the Pi, DNS rebinding)
     may not ask for anything."""
     name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
-    name = name.strip("[]").lower()
+    name = name.strip("[]").lower().rstrip(".")
     if not name:
         return False
     try:
@@ -179,8 +179,12 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                 return
             # Only this page may ask: a browser sends Origin with a POST, and another site's differs.
             origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
-            if not host or origin.split("://", 1)[-1] != host or not own_host(host):
+            if not host or origin.split("://", 1)[-1] != host:
                 self._send(HTTPStatus.FORBIDDEN, b"Not from this page\n", "text/plain; charset=utf-8")
+                return
+            if not own_host(host):
+                self._send(HTTPStatus.FORBIDDEN, b"Open the page by the Pi's IP address or NAME.local, "
+                           b"or add this name to SRB_WEB_HOSTS\n", "text/plain; charset=utf-8")
                 return
             if route in SESSION_ACTIONS:
                 self._session_request(SESSION_ACTIONS[route], query)

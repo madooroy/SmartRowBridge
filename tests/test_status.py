@@ -7,6 +7,24 @@ from smartrow_bridge import config, status
 from smartrow_bridge.protocol import RowingMetrics
 
 
+class TakeFileTest(unittest.TestCase):
+    def test_only_a_regular_file_with_an_object(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "request.json")
+            os.mkfifo(p)  # would block a plain open()
+            self.assertIsNone(status.take_file(p))
+            self.assertFalse(os.path.exists(p))
+            with open(p, "w") as f:
+                f.write("[1, 2]")
+            self.assertIsNone(status.take_file(p))
+            self.assertFalse(os.path.exists(p))
+            status.write(p, {"action": "finish", "token": "t"})
+            self.assertEqual(status.take_file(p)["action"], "finish")
+            self.assertIsNone(status.take_file(p))
+
+
 class StatusTest(unittest.TestCase):
     def test_pulley_label_uses_the_pulley_id(self):
         self.assertEqual(status.pulley_label("SmartRow", {0x1235: b"34"}), "SmartRow-34")

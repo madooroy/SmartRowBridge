@@ -1093,6 +1093,7 @@ const END_TEXT = {
   undrill: ["Not drills", "drill", "<b>Coach this row again?</b> It's no longer marked as drills, so the coach analyses it.", "Cancel"],
   discard: ["Discard", "discard", "<b>Discard this row?</b> It won't be kept or uploaded (set aside on the Pi for 7 days in case you change your mind).", "Cancel"],
 };
+const UPLOAD_NAMES = { intervals_activity: "intervals.icu", intervals_note: "intervals.icu", strava: "Strava" };
 const UPLOAD_WORD = { sent: ["sent", "ok"], failed: ["failed", "bad"], retrying: ["will try again later", "warn"],
                       waiting: ["waiting", ""], later: ["waiting", ""], rowing: ["waiting", ""] };
 
@@ -1133,7 +1134,7 @@ function renderEnd(st) {
     key = "wait"; html = `<div class="q"><b>Asking the bridge…</b></div>`;
   } else if (endSent) {
     const fin = endSent.fin;
-    const sent = (fin.uploaded || []).map((d) => d.replace(" activity", ""));
+    const sent = [...new Set((fin.uploaded || []).map((d) => UPLOAD_NAMES[d] || d))];  // as the screen says them
     if (!fin.session && endSent.action !== "drill") {
       key = "none"; html = `<div class="q"><b>Nothing was saved yet</b><span>Rowing again starts a new session.</span></div>`;
     } else if (endSent.action === "finish") {
@@ -1175,12 +1176,14 @@ async function endSend(action, st) {
   endBusy = true; endMode = null;
   renderEnd(state);
   try {
-    const r = await fetch(route, { method: "POST" });
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);  // the Pi off the network
+    const r = await fetch(route, { method: "POST", signal: ctl.signal }).finally(() => clearTimeout(timer));
     if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
     endSent = { token: (await r.json()).token, action, at: Date.now() / 1000, fin: null };
   } catch (e) {
     endSent = null;
-    endError = { text: String(e.message || e).replace(/[<>&]/g, ""), until: Date.now() / 1000 + 6 };
+    const msg = e.name === "AbortError" ? "The Pi didn't answer." : String(e.message || e).replace(/[<>&]/g, "");
+    endError = { text: msg, until: Date.now() / 1000 + 6 };
   } finally {
     endBusy = false;
   }

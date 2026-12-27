@@ -13,7 +13,7 @@ ExecStart=/opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.web
 Restart=always
 RestartSec=10
 TimeoutStopSec=5
-# Read-only page on an unprivileged port: no root needed.
+# The page on an unprivileged port, as its own unprivileged user: no root needed.
 DynamicUser=yes
 ProtectSystem=strict
 # Its writes: the update request file (web/update.py; the updater, not the page, does the rest) and

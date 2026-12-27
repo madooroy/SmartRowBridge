@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import time
 from dataclasses import asdict
 
@@ -119,14 +120,20 @@ def take_request(status_path: str) -> dict | None:
 
 
 def take_file(path: str) -> dict | None:
-    """A request file's request, if any (removed, so it is handled once)."""
-    request = read(path)
-    if request is not None:
-        try:
+    """A request file's request, if any (removed, so it is handled once). Only a regular file holding
+    an object: the web page's file is in a folder another user owns (no FIFO to block on)."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
             os.unlink(path)
-        except OSError:
-            pass
-    return request
+            return None
+    except OSError:
+        return None
+    request = read(path)
+    try:
+        os.unlink(path)  # handled once, or thrown away if it isn't a request
+    except OSError:
+        pass
+    return request if isinstance(request, dict) else None
 
 
 def read(path: str) -> dict | None:
