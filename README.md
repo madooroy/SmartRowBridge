@@ -397,6 +397,10 @@ without a phone:
   you're done. The session is saved as finished and uploaded straight away (instead of about seven minutes
   after the last stroke), and the screen shows *Session finished* with each upload as it goes; X closes it.
   Rowing again after that starts a new session.
+- **On the web page:** once you've stopped rowing (the coach idle, 30 strokes or more), large **Done**,
+  **Drills** and **Discard** buttons do the same as the Pi's buttons. The first tap says what it will do;
+  tap the same button again to confirm (it goes back by itself after 5 seconds). After Done, the page shows
+  each upload as it goes. Not on the floating window, which can't take taps.
 - **Drills:** rowing a drills or technique class? Hold button **B** for 2 seconds (a quick tap still switches
   screens). The session is still kept and uploaded to intervals.icu and Strava, named "Morning Row: drills",
   with "Worked on drills today. No force-curve analysis performed." in place of the coach's report: no

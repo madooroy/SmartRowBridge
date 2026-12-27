@@ -74,6 +74,9 @@ def status_payload(path: str, now: float | None = None) -> dict:
     return status
 
 
+# The page's end-of-row buttons: the screen's Y (finish), B held (drill) and X held (discard).
+SESSION_ACTIONS = {"/session/finish": "finish", "/session/drill": "drill", "/session/discard": "discard"}
+
 def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_index: str | None = None):
     peloton_index = peloton_index or _env("SRB_PELOTON_INDEX", PELOTON_INDEX)
 
@@ -148,14 +151,18 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
 
         do_HEAD = do_GET
 
-        def do_POST(self) -> None:  # noqa: N802 - the one thing the page can ask: install the update
-            if self.path.split("?", 1)[0] != "/update/install":
+        def do_POST(self) -> None:  # noqa: N802 - what the page can ask: install the update; end, mark or discard the row
+            route, _, query = self.path.partition("?")
+            if route not in ("/update/install", *SESSION_ACTIONS):
                 self._send(HTTPStatus.NOT_FOUND, b"Not found\n", "text/plain; charset=utf-8")
                 return
             # Only this page may ask: a browser sends Origin with a POST, and another site's differs.
             origin, host = self.headers.get("Origin", ""), self.headers.get("Host", "")
             if not host or origin.split("://", 1)[-1] != host:
                 self._send(HTTPStatus.FORBIDDEN, b"Not from this page\n", "text/plain; charset=utf-8")
+                return
+            if route in SESSION_ACTIONS:
+                self._session_request(SESSION_ACTIONS[route], query)
                 return
             if update.rowing(status_payload(path)):
                 self._send(HTTPStatus.CONFLICT, b"Finish your row first\n", "text/plain; charset=utf-8")
@@ -172,6 +179,25 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                            b"Updater not set up: run install.sh once by hand\n", "text/plain; charset=utf-8")
                 return
             self._send(HTTPStatus.ACCEPTED, b"Update started\n", "text/plain; charset=utf-8")
+
+        def _session_request(self, action: str, query: str) -> None:
+            """Done, Drills or Discard from the page, once the rower has stopped: left for the bridge as
+            the screen's buttons leave them (status.request_path), the token returned for the page to
+            follow it in the status (finish.token)."""
+            if update.rowing(status_payload(path)):
+                self._send(HTTPStatus.CONFLICT, b"Stop rowing first\n", "text/plain; charset=utf-8")
+                return
+            token = f"{time.time():.3f}"
+            request = {"action": action, "token": token}
+            if action == "drill":
+                request["on"] = "on=0" not in query.split("&")
+            try:
+                status_file.write(status_file.request_path(path), request)
+            except OSError as exc:
+                log.warning("Request %s not written: %s", action, exc)
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"Couldn't reach the bridge\n", "text/plain; charset=utf-8")
+                return
+            self._send(HTTPStatus.ACCEPTED, json.dumps({"token": token}).encode(), "application/json")
 
         def log_message(self, fmt: str, *args) -> None:  # one request a second: keep the journal quiet
             log.debug("%s %s", self.address_string(), fmt % args)

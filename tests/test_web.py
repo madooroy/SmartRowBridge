@@ -36,6 +36,37 @@ class WebTest(unittest.TestCase):
         with urllib.request.urlopen(urllib.request.Request(self.base + route, method=method), timeout=5) as r:
             return r.status, r.headers, r.read()
 
+    def post(self, route, origin=True):
+        headers = {"Origin": self.base} if origin else {}
+        req = urllib.request.Request(self.base + route, method="POST", data=b"", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_end_row_requests_go_to_the_bridge(self):
+        """Done, Drills and Discard from the page: written where the screen's buttons write them."""
+        status.write(self.path, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
+                                             RowingMetrics(), rowing=False))
+        for route, action in (("/session/finish", "finish"), ("/session/discard", "discard"),
+                              ("/session/drill", "drill"), ("/session/drill?on=0", "drill")):
+            code, body = self.post(route)
+            self.assertEqual(code, 202, route)
+            req = status.take_request(self.path)
+            self.assertEqual(req["action"], action)
+            self.assertEqual(req["token"], json.loads(body)["token"])
+            if action == "drill":
+                self.assertEqual(req["on"], route.endswith("drill"))
+
+    def test_end_row_refused_from_elsewhere_or_while_rowing(self):
+        status.write(self.path, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
+                                             RowingMetrics(power_w=120, stroke_rate_spm=20), rowing=True))
+        self.assertEqual(self.post("/session/finish", origin=False)[0], 403)
+        self.assertEqual(self.post("/session/finish")[0], 409)
+        self.assertIsNone(status.take_request(self.path))
+        self.assertEqual(self.post("/session/nothing")[0], 404)
+
     def test_page(self):
         code, headers, body = self.get("/")
         self.assertEqual(code, 200)

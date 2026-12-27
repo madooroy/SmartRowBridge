@@ -75,6 +75,19 @@
   .banner .badge { flex: none; font-weight: 700; border-radius: 8px; padding: 0.3em 0.7em; color: var(--bg);
     font-size: clamp(14px, 3vmin, 30px); white-space: nowrap; }
   .banner .badge.none { background: var(--faint); color: var(--dim); }
+  /* Done, Drills and Discard once you've stopped rowing (the screen's Y, B and X held); a second tap
+     confirms, and the panel goes back by itself after END_CONFIRM_S. */
+  .endrow { display: flex; gap: calc(var(--pad) * 0.8); align-items: stretch; }
+  .endrow[hidden] { display: none; }
+  .endrow .big { flex: 1; border: 0; border-radius: 14px; font: 700 clamp(20px, 4.4vmin, 40px) system-ui, sans-serif;
+    padding: calc(var(--pad) * 1.2) calc(var(--pad) * 0.6); color: var(--bg); cursor: pointer; }
+  .endrow .big small { display: block; font-weight: 400; font-size: clamp(12px, 2vmin, 18px); opacity: 0.8; margin-top: 4px; }
+  .endrow .done { background: var(--green); } .endrow .drill { background: #4a9ae8; }
+  .endrow .discard { background: var(--red); } .endrow .cancel { background: var(--faint); color: var(--fg); }
+  .endrow.confirm { background: var(--tile); border-radius: 14px; padding: calc(var(--pad) * 0.8); }
+  .endrow .q { flex: 2; font-size: clamp(14px, 2.6vmin, 22px); line-height: 1.35; }
+  .endrow .q span { display: block; color: var(--dim); font-size: 0.8em; margin-top: 6px; }
+  .endrow .q .ok { color: var(--green); } .endrow .q .warn { color: var(--amber); } .endrow .q .bad { color: var(--red); }
   #rowing.coached .grid4 .value.long { font-size: clamp(18px, 5.4vmin, 62px); }
   /* Short panes (a split screen's lower half): smaller numbers, so the effort view still fits. */
   @media (max-height: 460px) { #rowing.coached .grid4 .value { font-size: clamp(20px, 7vmin, 44px); }
@@ -281,6 +294,7 @@
 <div id="layout">
   <main>
     <div class="wk" id="wk" hidden></div>
+    <div class="endrow" id="endRow" hidden></div>
     <section id="message" class="on">
       <div class="message"><div class="value" id="msgTitle">Connecting…</div>
         <div class="label" id="msgText">Looking for the bridge on this network</div></div>
@@ -1066,7 +1080,116 @@ setInterval(() => {  // ten times a second (slower when the browser holds this p
   if (renderCountdown(cd)) drawPip();
 }, 100);
 
+// ------------------------------------------------------------------ end of the row
+
+// Done, Drills and Discard once the rower has stopped (the coach idle, MIN strokes), as the screen's
+// buttons: the first tap says what it does, a second one does it; nothing tapped for END_CONFIRM_S
+// puts the buttons back. Then the bridge's answer (finish.token) and the uploads as they go.
+const END_CONFIRM_S = 5, END_MIN_STROKES = 30, END_SHOW_S = 300;
+let endMode = null, endUntil = 0, endSent = null, endKey = "";
+const END_TEXT = {
+  finish: ["End row", "done", "<b>End this row?</b> It's saved as finished and sent to intervals.icu and Strava now.", "Keep rowing"],
+  drill: ["Drills", "drill", "<b>Mark this row as drills?</b> It's still kept and uploaded, but the coach won't analyse it or use it as your reference.", "Cancel"],
+  undrill: ["Not drills", "drill", "<b>Coach this row again?</b> It's no longer marked as drills, so the coach analyses it.", "Cancel"],
+  discard: ["Discard", "discard", "<b>Discard this row?</b> It won't be kept or uploaded (set aside on the Pi for 7 days in case you change your mind).", "Cancel"],
+};
+const UPLOAD_WORD = { sent: ["sent", "ok"], failed: ["failed", "bad"], retrying: ["will try again later", "warn"],
+                      waiting: ["waiting", ""], later: ["waiting", ""], rowing: ["waiting", ""] };
+
+function endPlace() {  // under the banner in the live view, else at the top
+  const box = $("endRow"), rowing = $("rowing").classList.contains("on");
+  const after = rowing ? $("rBanner") : $("wk");
+  if (box.previousElementSibling !== after) after.after(box);
+}
+
+function endUploads(st) {
+  const ups = st.uploads || {}, dests = (ups.latest && ups.latest.dests) || {};
+  const parts = (ups.configured || []).filter((d) => dests[d]).map((d) => {
+    const [word, cls] = ups.sending === d && dests[d] !== "sent" ? ["sending…", ""] : UPLOAD_WORD[dests[d]] || [dests[d], ""];
+    return `${d.replace(" activity", "")} <span class="${cls}" style="display:inline;margin:0">${word}</span>`;
+  });
+  return parts.length ? parts.join(" &nbsp;·&nbsp; ") : "nothing to upload";
+}
+
+function renderEnd(st) {
+  const box = $("endRow"), now = Date.now() / 1000;
+  const live = ["message", "rowing", "summary"].some((id) => $(id).classList.contains("on"));
+  const fresh = st && st.age_s !== null && st.age_s <= STALE_S;
+  const coach = st && st.coach;
+  const stopped = fresh && !st.rowing && coach && coach.idle !== false;
+  let html = "", key = "";
+  if (endSent && (now - endSent.at > END_SHOW_S || (st && st.rowing))) endSent = null;  // rowing again: a new session
+  if (!live || reviewing || !fresh) {
+    key = "";
+  } else if (endSent) {
+    const fin = st.finish || {};
+    if (fin.token !== endSent.token) {
+      key = "wait"; html = `<div class="q"><b>Asking the bridge…</b></div>`;
+    } else if (endSent.action === "finish") {
+      const ups = endUploads(st);
+      key = "fin" + ups;
+      html = `<div class="q"><b>Row ended</b><br>${ups}<span>Rowing again starts a new session.</span></div>`;
+    } else if (endSent.action === "discard") {
+      key = "dis"; html = `<div class="q"><b>Row discarded</b><span>Set aside on the Pi for 7 days (uploads --restore brings it back). Rowing again starts a new session.</span></div>`;
+    } else {
+      key = "drl" + fin.drill;
+      html = `<div class="q"><b>${fin.drill ? "Marked as drills" : "Coached again"}</b><span>${fin.drill ? "Kept and uploaded, not analysed." : "No longer marked as drills."}</span></div>`;
+      if (now - endSent.at > END_CONFIRM_S) endSent = null;  // then the buttons again (Done is still to do)
+    }
+  } else if (stopped && (coach.session_strokes || 0) >= END_MIN_STROKES) {
+    const drillKind = st.drill ? "undrill" : "drill";
+    if (endMode && now < endUntil) {
+      const [label, cls, text, cancel] = END_TEXT[endMode === "drill" ? drillKind : endMode];
+      key = "c" + endMode + drillKind;
+      html = `<div class="q">${text}<span>Tap <b>${label}</b> again to confirm · goes back by itself in ${END_CONFIRM_S} s</span></div>
+        <button class="big ${cls}" data-end="go">${label}</button><button class="big cancel" data-end="cancel">${cancel}</button>`;
+    } else {
+      endMode = null;
+      key = "b" + drillKind;
+      html = `<button class="big done" data-end="finish">Done<small>end the row, upload now</small></button>
+        <button class="big drill" data-end="drill">${st.drill ? "Not drills" : "Drills"}<small>${st.drill ? "coach it again" : "kept, not coached"}</small></button>
+        <button class="big discard" data-end="discard">Discard<small>not kept or uploaded</small></button>`;
+    }
+  }
+  box.hidden = !html;
+  box.classList.toggle("confirm", !!html && !key.startsWith("b"));
+  if (key !== endKey) { box.innerHTML = html; endKey = key; }  // (not rebuilt each second: taps land)
+  if (html) endPlace();
+}
+
+async function endSend(action, st) {
+  const route = action === "drill" ? `/session/drill?on=${st && st.drill ? 0 : 1}` : `/session/${action}`;
+  try {
+    const r = await fetch(route, { method: "POST" });
+    if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+    endSent = { token: (await r.json()).token, action, at: Date.now() / 1000 };
+  } catch (e) {
+    endSent = null;
+    $("endRow").innerHTML = `<div class="q"><b>Not done:</b> ${e.message}</div>`;
+    endKey = "err";
+    setTimeout(() => { endKey = ""; renderEnd(state); }, 4000);
+    return;
+  }
+  endMode = null;
+  renderEnd(state);
+}
+
+$("endRow").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-end]");
+  if (!b) return;
+  const what = b.dataset.end;
+  if (what === "cancel") { endMode = null; }
+  else if (what === "go") { if (endMode && Date.now() / 1000 < endUntil) endSend(endMode, state); return; }
+  else { endMode = what; endUntil = Date.now() / 1000 + END_CONFIRM_S; setTimeout(() => renderEnd(state), END_CONFIRM_S * 1000 + 50); }
+  renderEnd(state);
+});
+
 function render() {
+  renderMain();
+  renderEnd(state);
+}
+
+function renderMain() {
   const st = state, now = Date.now() / 1000;
   updateButton(st);
   $("close").hidden = true;
