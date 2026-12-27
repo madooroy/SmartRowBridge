@@ -274,10 +274,12 @@ def distance_offset(distances: list[int]) -> int:
 # 10 Nov 2026; flag_on_prev_t / flag_off_prev_t: the record just before each (the change lies
 # between). catch_t / legs_flat_t: the seat leaving the front and reaching the back; knees_t: the
 # seat starting forward in the recovery before this catch (phases.py; with the seat sensor).
+# seat_peak_v / seat_peak_t: the seat's top speed in the drive (cm/s) and when it came.
 # null = not measured. Files saved before a column was added lack it.
 STROKE_COLUMNS = ["t", "distance_m", "power_w", "spm", "heart_rate", "length_cm", "force_n",
                   "drive_s", "flag_drive_s", "flag_recovery_s", "flag_on_t", "flag_off_t",
-                  "catch_t", "legs_flat_t", "knees_t", "flag_on_prev_t", "flag_off_prev_t"]
+                  "catch_t", "legs_flat_t", "knees_t", "flag_on_prev_t", "flag_off_prev_t",
+                  "seat_peak_v", "seat_peak_t"]
 
 
 def stroke_rows(coach: IntervalCoach) -> list[list]:
@@ -292,7 +294,8 @@ def stroke_rows(coach: IntervalCoach) -> list[list]:
         return round(row[i] - t0, 3) if len(row) > i and row[i] else None
 
     return [[round(r[0] - t0, 2), r[1], round(r[2], 1), round(r[3], 1), r[4], r[5], list(r[6]),
-             secs(r, 7), secs(r, 8), secs(r, 9), *(at(r, i) for i in range(10, 17))]
+             secs(r, 7), secs(r, 8), secs(r, 9), *(at(r, i) for i in range(10, 17)),
+             round(r[17], 1) if len(r) > 17 and r[17] else None, at(r, 18)]
             for r in coach.stroke_log]
 
 
