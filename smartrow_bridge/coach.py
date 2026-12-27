@@ -1494,8 +1494,9 @@ class IntervalCoach:
             if self.steady else [],
             "length_delta_cm": round(statistics.fmean(s.stroke_length_cm for s in self.easy_window)
                                      - self.baseline["length_cm"]) if self.baseline and self.easy_window else None,
-            # The Easy screen's rhythm bar (drive against recovery, last few strokes, low rates only).
-            "rhythm": _live_rhythm(self.stroke_log, now) if self.effort is None else None,
+            # The screens' rhythm bar (drive against recovery, last few strokes, low rates only), in Easy
+            # rowing and in an effort.
+            "rhythm": _live_rhythm(self.stroke_log, now),
             "workout": self._workout_state(now),
             "hr_zones": self.hr_zones,  # for the live heart-rate zone bar (screen, page, floating window)
             # the intensity bands in watts, for the live power bar (floating window)

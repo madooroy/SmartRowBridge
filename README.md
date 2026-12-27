@@ -40,7 +40,7 @@ On top of the bridge, the Pi can coach your rowing (**PiRowingCoach**). It watch
 against your own Easy stroke and gives one short cue: **LOOKS GOOD**, **EARLIER PUSH**, **LONGER STROKES**,
 **STRONGER FINISH** or **BETTER TRANSITION**.
 
-<img src="docs/images/coach-floating-window.png" alt="Floating window during an effort: watts in their zone colour, stroke rate and time; Peloton-style power zone bar; the stroke's force curve over the Easy shape; the drive and recovery bar; the banner with the effort, its band, average power and pace, and LOOKS GOOD; heart-rate zone box" width="300"> <img src="docs/images/coach-earlier-push.png" alt="The same view with an EARLIER PUSH cue: the stroke's peak comes later than the Easy shape's" width="300">
+<img src="docs/images/coach-floating-window.png" alt="Floating window during an effort: watts in their zone colour, stroke rate and time; Peloton-style power zone bar; the stroke's force curve over the Easy shape; the drive and recovery bar (at 24 spm or less); the banner with the effort, its band, average power and pace, and LOOKS GOOD; heart-rate zone box" width="300"> <img src="docs/images/coach-earlier-push.png" alt="The same view with an EARLIER PUSH cue: the stroke's peak comes later than the Easy shape's" width="300">
 
 <img src="docs/images/coach-pi-screen.png" alt="The Pi's own screen with the same layout" width="400">
 
@@ -464,7 +464,7 @@ hardware: `python3 -m smartrow_bridge.display --preview /tmp/screens` (needs Pil
 The coach is called **PiRowingCoach**: the Pi (PiRower to your apps) with a rowing coach on it. Its name is
 on the Strava description's first line and on every picture it makes.
 
-<img src="docs/images/screen-interval.png" alt="Interval screen: watts, stroke rate and time, power zone bar, a stroke's force curve over the steady shape, the drive and recovery bar, the banner with the effort and a STRONGER FINISH cue, and the heart-rate zone" width="320"> <img src="docs/images/screen-interval-summary.png" alt="Interval summary: average force curve against steady, finish, length and peak" width="320">
+<img src="docs/images/screen-interval.png" alt="Interval screen: watts, stroke rate and time, power zone bar, a stroke's force curve over the steady shape, the drive and recovery bar (at 24 spm or less), the banner with the effort and a STRONGER FINISH cue, and the heart-rate zone" width="320"> <img src="docs/images/screen-interval-summary.png" alt="Interval summary: average force curve against steady, finish, length and peak" width="320">
 
 The pulley sends a force curve for every stroke (the SmartRow app draws it). The coach watches those curves
 for you while you row: it spots harder efforts by itself and tells you, in one word, when your stroke starts

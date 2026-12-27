@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from smartrow_bridge import coach
 from smartrow_bridge.coach import IntervalCoach, back_share
@@ -407,6 +408,16 @@ class IntensityTest(unittest.TestCase):
         r2.row(80, 105)
         r2.row(20, 160)
         self.assertIsNone(r2.state()["live"]["avg_pace_s"])
+
+    def test_rhythm_bar_during_an_effort_too(self):
+        bar = {"drive_s": 0.9, "recovery_s": 1.6, "ratio": 1.8, "aim": 2.0}
+        r = Rower(ftp=185)
+        r.row(80, 105)
+        r.row(20, 160)
+        with mock.patch.object(coach, "_live_rhythm", lambda log, now: bar):
+            st = r.state()
+        self.assertIsNotNone(st["live"])
+        self.assertEqual(st["rhythm"], bar)
 
     def test_usual_finish_learned_from_saved_rows(self):
         import tempfile

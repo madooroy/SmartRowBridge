@@ -75,6 +75,12 @@
   .banner .badge { flex: none; font-weight: 700; border-radius: 8px; padding: 0.3em 0.7em; color: var(--bg);
     font-size: clamp(14px, 3vmin, 30px); white-space: nowrap; }
   .banner .badge.none { background: var(--faint); color: var(--dim); }
+  #rowing.coached .grid4 .value.long { font-size: clamp(18px, 5.4vmin, 62px); }
+  /* Short panes (a split screen's lower half): smaller numbers, so the effort view still fits. */
+  @media (max-height: 460px) { #rowing.coached .grid4 .value { font-size: clamp(20px, 7vmin, 44px); }
+    #rowing.coached .grid4 .value.long { font-size: clamp(16px, 5vmin, 34px); }
+    #rowing.coached .bandbar { margin: 4px 6px; } #rowing.coached .curve { min-height: 60px; } }
+  @media (max-width: 480px) { #rowing.coached .grid4 .label { font-size: 10px; white-space: nowrap; } }
   /* As the SmartRow app: each number over its label, in lighter type. */
   #rowing.coached .grid4 .tile { flex-direction: column-reverse; align-items: center; }
   #rowing.coached .grid4 .value { font-weight: 400; }
@@ -102,9 +108,6 @@
   .trio { position: relative; }
   .trio .row { position: absolute; left: 0; right: 0; }
   .trio .blk { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
-  .cue { border-radius: 10px; padding: calc(var(--pad) * 0.35); text-align: center; font-weight: 700;  /* slim: more room for the curve */
-    font-size: clamp(18px, 4.2vmin, 44px); color: var(--bg); }
-  .cue.none { background: var(--tile); color: var(--dim); }
   .curve { flex: 1; min-height: 90px; position: relative; padding: 0; }
   .curve canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .clen { position: absolute; left: 14px; top: 8px; font-size: var(--label); color: var(--dim); }
@@ -118,7 +121,6 @@
   .tiles3 { display: grid; gap: var(--pad); grid-template-columns: repeat(3, 1fr); }
   .tiles3 .value { font-size: clamp(22px, 6vmin, 64px); text-align: center; margin-top: 6px; }
   .mini { height: 6px; background: var(--faint); position: relative; margin-top: 8px; border-radius: 3px; }
-  .cue.drift { color: var(--amber); font-size: clamp(18px, 4.5vmin, 44px); font-weight: 600; }
   .note { text-align: right; font-size: var(--label); color: var(--dim); }
   /* A planned workout being followed: the step, its target, your watts against it, time left, what's next. */
   [hidden] { display: none !important; }  /* a display rule (flex, grid) must not override hidden */
@@ -726,7 +728,8 @@ function renderRowing(st) {
   // As the floating window: watts in their intensity band's colour (the power bar under the numbers),
   // rate white with a rate target's aim in its label (amber when off it), pace or a step's time left.
   const wkr = st.coach && st.coach.workout && st.coach.workout.state === "running" ? st.coach.workout : null;
-  const watts = wkr && wkr.power_w != null ? wkr.power_w : m.power_w ?? 0;
+  const eff0 = st.coach && st.coach.live;  // in an effort: the last few strokes, as the float and the screen
+  const watts = wkr && wkr.power_w != null ? wkr.power_w : eff0 ? eff0.power_w : m.power_w ?? 0;
   const pw = rowing ? powerNow(st, watts) : null;
   set("rWatts", live(String(watts)));
   $("rWatts").style.color = pw ? pw.colour : "";
@@ -745,6 +748,10 @@ function renderRowing(st) {
   // The fourth tile: metres without the coach; with it the session's time, or the effort's.
   $("rDistTile").querySelector(".label").textContent = !curve ? "METRES" : eff ? "THIS EFFORT" : "TIME";
   set("rDist", !curve ? String(m.distance_m ?? 0) : fmtTime(eff ? eff.elapsed_s : m.elapsed_s));
+  $("rDist").classList.toggle("long", $("rDist").textContent.length > 5);  // past an hour: 1:00:08
+  // Four across: the short labels (as the floating window) so none wraps on a phone.
+  $("rSpmLabel").textContent = curve ? (wkr && wkRate(wkr) ? `STR/MIN · aim ${wkRate(wkr)}` : "STR/MIN") : $("rSpmLabel").textContent;
+  if (curve && !wkr) $("rPaceLabel").textContent = "PACE /500M";
   // In a Recovery stretch: the same view, nothing judged (RECOVERY in place of the cue).
   const recovery = coach && coach.intensity === "Recovery";
   $("rowing").classList.toggle("coached", !!curve);
@@ -773,7 +780,7 @@ function renderRowing(st) {
     curveHead("rNote", m, "EASY" + (coach.length_delta_cm !== null && coach.length_delta_cm !== undefined
       ? ` · length ${signed(coach.length_delta_cm, " cm")}` : ""));
     const easyBand = powerNow(st, coach.steady_power_w);
-    const note = drift ? coach.drift : text ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "")
+    const note = drift ? coach.drift.replace(/^Easy: /, "") : text ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "")
       : coach.waiting || (coach.warming_up ? "warming up" : "learning your Easy stroke");
     banner("EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy, note, drift ? "drift" : null, text, cueColour);
   }
@@ -2961,7 +2968,9 @@ function drawPipView() {
     if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
     curveHead(recovering ? "RECOVERY" : "EASY", C.dim, top, true);
     const easyBand = powerNow(st, coach.steady_power_w);
+    const drift = !recovering && coach.cue === "good" && coach.drift;  // a slow change: a note in place of LOOKS GOOD
     if (recovering) drawBanner(cueY, "RECOVERY", C.blue, "nothing judged while you recover", null, null, null);
+    else if (drift) drawBanner(cueY, "EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy, coach.drift.replace(/^Easy: /, ""), C.amber, null, null);
     else drawBanner(cueY, "EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy,
                     cueColour ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "") : label, null,
                     cueColour ? label : null, cueColour);

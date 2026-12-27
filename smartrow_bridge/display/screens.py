@@ -631,7 +631,8 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
             steady_w = coach.get("steady_power_w")
             _banner(draw, bottom, "EASY", easy_band, f"your Easy {steady_w} W" if steady_w else "", text, colour)
         elif drift and coach.get("cue"):  # judged (not learning), and nothing more pressing
-            _banner(draw, bottom, "EASY", easy_band, drift, sub_colour=AMBER)
+            note = drift.removeprefix("Easy: ").removesuffix(" than at the start")  # the title says Easy
+            _banner(draw, bottom, "EASY", easy_band, note, sub_colour=AMBER, shrink=True)
         else:
             waiting = coach.get("waiting") or ("warming up" if coach.get("warming_up") else "learning your Easy stroke")
             _banner(draw, bottom, "EASY", easy_band, waiting)
@@ -898,11 +899,13 @@ def _curve_head(draw: ImageDraw.ImageDraw, m: dict, rest: str, bold: bool = Fals
         draw.text((x, 96), rest, font=f, fill=DIM)
 
 
-def _banner(draw: ImageDraw.ImageDraw, bottom: int, title: str, colour: tuple, sub: str = "",
-            badge: str | None = None, badge_colour: tuple | None = None, sub_colour: tuple = DIM) -> None:
+def _banner(draw: ImageDraw.ImageDraw, bottom: int, title: str, colour: tuple, sub: str | list[str] = "",
+            badge: str | None = None, badge_colour: tuple | None = None, sub_colour: tuple = DIM,
+            shrink: bool = False) -> None:
     """The banner under the curve (in the cue's place): a title in its colour with a stripe at its left,
-    a short line beside it when there is room, and the coach's verdict as a badge at the right. After
-    Oarlink's live page (David Versteeg)."""
+    a short line beside it, and the coach's verdict as a badge at the right. After Oarlink's live page
+    (David Versteeg). sub: one line, or a list from longest to shortest, the first that fits beside the
+    badge shown (none: left out); shrink: one line made smaller to fit (a note that must show)."""
     box = (4, bottom + 2, WIDTH - 4, bottom + 25)
     draw.rounded_rectangle(box, radius=6, fill=TILE)
     draw.rounded_rectangle((4, box[1], 8, box[3]), radius=2, fill=colour)
@@ -916,11 +919,16 @@ def _banner(draw: ImageDraw.ImageDraw, bottom: int, title: str, colour: tuple, s
     room = box[2] - 10 - bw - 13
     tf = _fit(draw, title, 13, room, True)
     draw.text((13, mid), title, font=tf, fill=colour, anchor="lm")
-    if sub:
-        x = 13 + draw.textlength(title, font=tf) + 7
+    x = 13 + draw.textlength(title, font=tf) + 7
+    room = box[2] - 10 - bw - x
+    if sub and shrink and isinstance(sub, str):
+        draw.text((x, mid), sub, font=_fit(draw, sub, 11, room), fill=sub_colour, anchor="lm")
+    elif sub:
         sf = font(11)
-        if x + draw.textlength(sub, font=sf) <= box[2] - 10 - bw:  # beside a long cue: left out
-            draw.text((x, mid), sub, font=sf, fill=sub_colour, anchor="lm")
+        for line in ([sub] if isinstance(sub, str) else sub):
+            if draw.textlength(line, font=sf) <= room:  # beside a long cue: a shorter one, or none
+                draw.text((x, mid), line, font=sf, fill=sub_colour, anchor="lm")
+                break
 
 
 def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
@@ -960,9 +968,9 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
     text, colour = CUES.get(live.get("cue"), ("\u2026", None))
     avg = live.get("avg_power_w", live["power_w"])
     band = (power_now(status, avg) or {}).get("colour", FG)
-    title = f"{live['index']} \u00b7 {live['intensity'].upper()}" if live.get("intensity") else f"INTERVAL {live['index']}"
-    sub = f"avg {avg} W" + (f" \u00b7 {format_pace(round(live['avg_pace_s']))}" if live.get("avg_pace_s") else "")
-    _banner(draw, bottom, title, band, sub, text, colour)
+    title = f"{live['index']} \u00b7 {(live.get('intensity') or 'effort').upper()}"
+    pace = f" \u00b7 {format_pace(round(live['avg_pace_s']))}" if live.get("avg_pace_s") else ""
+    _banner(draw, bottom, title, band, [f"avg {avg} W{pace}", f"avg {avg} W", f"{avg} W"], text, colour)
     return image
 
 
