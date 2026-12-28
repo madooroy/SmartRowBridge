@@ -47,7 +47,8 @@ against your own Easy stroke and gives one short cue: **LOOKS GOOD**, **EARLIER 
 - **The same layout everywhere:** a floating window beside the SmartRow app on a tablet, a
   [web page](#optional-a-web-page-for-phones-and-tablets) and the Pi's [own screen](#optional-a-status-screen-on-the-pi).
   Watts, stroke rate and time on top; a Peloton-style power zone bar (each zone's bottom in watts at its
-  border); the force curve, shown as soon as the pulley sends it; the cue; your heart-rate zone.
+  border); the force curve, shown as soon as the pulley sends it; the drive and recovery bar; a banner with
+  the effort, its band, average power and pace, and the cue; your heart-rate zone.
 - **Finds your efforts by itself**, in a Peloton class or any row, and sums each one up afterwards.
 - **[Planned workouts](#optional-planned-workouts-fit-files)** from intervals.icu: step, power and
   stroke-rate targets, time or metres left.
@@ -166,7 +167,11 @@ connection, so the only `SmartRow-<number>` you can see is the Pi's copy.
 1. Power on the Pi and pull the handle straight away. The virtual devices appear once the pulley has
    connected, about 20 s after power-on.
 2. Open the SmartRow app and/or your fitness app. Row.
-3. Shut the Pi down before cutting power (`sudo shutdown -h now`, wait for the green LED to go dark).
+3. When you're done (with the coach on), tap **Done** on the [web page](#optional-a-web-page-for-phones-and-tablets) (twice, to
+   confirm) or hold **Y** on the [Pi's screen](#optional-a-status-screen-on-the-pi), and the row is saved and
+   [uploaded](#optional-uploads-to-intervalsicu-and-strava) straight away. Or just stop: it is saved about
+   seven minutes after the last stroke.
+4. Shut the Pi down before cutting power (`sudo shutdown -h now`, wait for the green LED to go dark).
    To do that with one tap on an iPhone, see [switching the Pi off from an iPhone](#optional-switch-the-pi-off-from-an-iphone).
 
 Updating: `cd ~/smartrow-bridge && git pull && sudo bash install.sh`.
@@ -848,8 +853,10 @@ session first (hold Y). `SRB_WORKOUT_DIR` sets the folder (`off` turns this off)
 ## Optional: a web page for phones and tablets
 
 The screen's information, larger, on any phone or tablet on the same Wi-Fi as the Pi: live watts, pace and
-strokes per minute; with the coach on, the finish meter, the cue, the live force curve, each interval's
+strokes per minute; with the coach on, the live force curve, the banner with the cue, each interval's
 summary, a list of this session's intervals, and afterwards the session summary and progress over weeks.
+Once you stop rowing, large **Done**, **Drills** and **Discard** buttons end the row
+([what each does](#optional-a-status-screen-on-the-pi)).
 Put it next to the SmartRow app in split screen on an Android tablet, or on a phone on the rower.
 
 1. Update the bridge, then set the page up:
@@ -880,8 +887,9 @@ time.
 which stays on top of other apps, Peloton included. Whether it keeps updating while another app is in front
 depends on the browser; try it before relying on it.
 
-Like the screen, the page is a separate service that only reads the bridge's status file. It is read-only,
-serves only on your local network and needs nothing beyond the Python already installed. To remove it:
+Like the screen, the page is a separate service that reads the bridge's status file. Its only actions are
+its buttons (Done, Drills, Discard, Update), which it passes on as requests (to the bridge, or to the updater), and only from the
+Pi's own addresses (`SRB_WEB_HOSTS` adds others). It serves only on your local network and needs nothing beyond the Python already installed. To remove it:
 `sudo bash ~/smartrow-bridge/tools/setup_web.sh --undo`.
 
 ## Optional: Peloton row classes, ranked by their class plans
