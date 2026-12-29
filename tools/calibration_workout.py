@@ -37,23 +37,27 @@ DRILLS = {  # --drill: (workout name, the drill step's name, stroke rate)
 WARMUP_S, COOLDOWN_S = 300, 300
 
 
-def steps(rounds: int, minutes: float, drill: str = "legs") -> list[tuple[str, float, int]]:
+def steps(rounds: int, minutes: float, drill: str = "legs", practice: float = 0) -> list[tuple[str, float, int]]:
     """(name, seconds, FIT intensity) for each step."""
     out = [("WARM-UP", WARMUP_S, 2)]
     for _ in range(rounds):
         out += [(DRILLS[drill][1], 60 * minutes, 0), ("USUAL", 60 * minutes, 0)]
+    if practice:  # one unbroken block after the drills: does the new form carry over?
+        out.append(("PRACTICE", 60 * practice, 0))
     return out + [("COOL-DOWN", COOLDOWN_S, 3)]
 
 
-def write(path: str, rounds: int = 10, minutes: float = 1.0, drill: str = "legs") -> None:
+def write(path: str, rounds: int = 10, minutes: float = 1.0, drill: str = "legs", practice: float = 0) -> None:
     from fit_tool.fit_file_builder import FitFileBuilder
     from fit_tool.profile.messages.file_id_message import FileIdMessage
     from fit_tool.profile.messages.workout_message import WorkoutMessage
     from fit_tool.profile.messages.workout_step_message import WorkoutStepMessage
     from fit_tool.profile.profile_type import FileType, Manufacturer
 
-    plan = steps(rounds, minutes, drill)
+    plan = steps(rounds, minutes, drill, practice)
     title, _, rate = DRILLS[drill]
+    if practice:
+        title += f" + {practice:g} min practice"
     b = FitFileBuilder(auto_define=True, min_string_size=50)
     fid = FileIdMessage()
     fid.type = FileType.WORKOUT
@@ -89,13 +93,15 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=10)
     ap.add_argument("--minutes", type=float, default=1.0)
     ap.add_argument("--drill", choices=sorted(DRILLS), default="legs")
+    ap.add_argument("--practice", type=float, default=0,
+                    help="minutes of PRACTICE (best form, no drill) after the drills, before the cool-down")
     args = ap.parse_args()
     if args.rounds < 1 or args.minutes <= 0:
         ap.error("--rounds must be at least 1 and --minutes above 0")
     args.out = args.out or ("pause-drill-row.fit" if args.drill == "pause" else "calibration-row.fit")
-    write(args.out, args.rounds, args.minutes, args.drill)
-    total = WARMUP_S + COOLDOWN_S + args.rounds * 2 * 60 * args.minutes
-    print(f"{args.out}: {DRILLS[args.drill][0]}, {2 + 2 * args.rounds} steps, {total / 60:.0f} min")
+    write(args.out, args.rounds, args.minutes, args.drill, args.practice)
+    total = WARMUP_S + COOLDOWN_S + args.rounds * 2 * 60 * args.minutes + 60 * args.practice
+    print(f"{args.out}: {DRILLS[args.drill][0]}{f' + {args.practice:g} min practice' if args.practice else ''}, {2 + 2 * args.rounds + bool(args.practice)} steps, {total / 60:.0f} min")
 
 
 if __name__ == "__main__":

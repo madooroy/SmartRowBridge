@@ -331,6 +331,23 @@ class CalibrationWorkoutTest(unittest.TestCase):
         self.assertEqual((st["step_name"], st["low_w"], st["high_w"]), ("LEGS FIRST", 100, 130))
         self.assertEqual(st["next"]["name"], "USUAL")
 
+    def test_the_pause_drill_row_with_practice(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import calibration_workout
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.fit")
+            calibration_workout.write(path, drill="pause", practice=15)
+            w = workout.read_fit(path)
+        self.assertEqual(w.name, "Pause drill row + 15 min practice")
+        names = [s.name for s in w.steps]
+        self.assertEqual(names[1:21], ["PAUSE", "USUAL"] * 10)
+        self.assertEqual(names[21:], ["PRACTICE", "COOL-DOWN"])
+        self.assertEqual(w.steps[21].length, 900)
+        self.assertEqual(round(w.total_s / 60), 45)
+        self.assertEqual((w.steps[21].spm_low, w.steps[21].spm_high), (17, 19))
+
     def test_the_pause_drill_row(self):
         import sys
         from pathlib import Path
