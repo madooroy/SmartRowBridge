@@ -65,6 +65,14 @@ class Bridge:
         self.parser.on_flag = self._film_flag
         self.coach: coach.IntervalCoach | None = None
         if cfg.coach and cfg.status_file.lower() != "off":
+            try:  # before the coach is made: its settings and every label read the bands
+                coach.set_bounds(coach.parse_bounds(getattr(cfg, "coach_bands", "")))
+            except ValueError as exc:
+                coach.set_bounds(None)
+                log.warning("SRB_COACH_BANDS %r ignored (%s): using Peloton's bands", cfg.coach_bands, exc)
+            if coach.FTP_BOUNDS_PCT != coach.PELOTON_BOUNDS_PCT:
+                log.info("Coach bands: Easy, Moderate, Challenging and Max from %s %% of FTP",
+                         "/".join(f"{b:g}" for b in coach.FTP_BOUNDS_PCT))
             saved = cfg.session_dir.lower() != "off"
             # The last session's fresh Easy stroke for each new coach session: read ahead between rows
             # (sessions.ReferenceCache), so starting a session doesn't read every saved one on the loop.

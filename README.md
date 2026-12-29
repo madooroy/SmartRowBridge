@@ -46,8 +46,8 @@ against your own Easy stroke and gives one short cue: **LOOKS GOOD**, **EARLIER 
 
 - **The same layout everywhere:** a floating window beside the SmartRow app on a tablet, a
   [web page](#optional-a-web-page-for-phones-and-tablets) and the Pi's [own screen](#optional-a-status-screen-on-the-pi).
-  Watts, stroke rate and time on top; a Peloton-style power zone bar (each zone's bottom in watts at its
-  border); the force curve, shown as soon as the pulley sends it; the drive and recovery bar; a banner with
+  Watts, stroke rate and time on top; a power zone bar in [Peloton's bands](#optional-interval-coach-experimental)
+  (each zone's bottom in watts at its border); the force curve, shown as soon as the pulley sends it; the drive and recovery bar; a banner with
   the effort, its band, average power and pace, and the cue; your heart-rate zone.
 - **Finds your efforts by itself**, in a Peloton class or any row, and sums each one up afterwards.
 - **[Planned workouts](#optional-planned-workouts-fit-files)** from intervals.icu: step, power and
@@ -573,20 +573,27 @@ none in steady-only sessions, and cued only the efforts that went short. Expect 
 The leg-drive cue is set well clear of anything in those sessions, as none had a weak leg drive; it has not
 yet been seen on one.
 
-**Intensity labels.** Each stretch of rowing is labelled the way Peloton does: **Recovery**, **Easy**,
-**Moderate**, **Challenging** or **Max**. Your FTP is the middle of Challenging, as on Peloton's targets
-(FTP 185 W: Easy about 100 W, Moderate about 145 W), and the boundaries sit half-way between Peloton's
-targets:
+**Intensity bands: Peloton's.** The coach uses **Peloton's row bands**, the ones this project started from,
+so the coach, the Peloton app and your power zones agree at the same watts. Each stretch of rowing is
+labelled the way Peloton does: **Recovery**, **Easy**, **Moderate**, **Challenging** or **Max**. Your FTP
+is the **middle of Challenging**, as on Peloton's targets. At every level of Peloton's 10-level pace
+targets, the band edges sit at the same shares of that middle (within about 2 %, levels 3–10; the coach's
+tests check it against the table):
 
-| Label | % of FTP | FTP 185 W |
-|---|---|---|
-| Recovery | under 44 % | under 81 W |
-| Easy | 44-67 % | 81-124 W |
-| Moderate | 67-89 % | 124-165 W |
-| Challenging | 89-113 % | 165-209 W |
-| Max | 113 % and up | 209 W and up |
+| Band | % of FTP | FTP 185 W | Peloton's middle target |
+|---|---|---|---|
+| Recovery | under 44 % | under 81 W | |
+| Easy | 44–72 % | 81–133 W | 55 % |
+| Moderate | 72–88 % | 133–163 W | 79 % |
+| Challenging | 88–116 % | 163–215 W | 100 % (your FTP) |
+| Max | 116 % and up | 215 W and up | 125 % |
 
-Without an FTP the same ratios are taken from your Easy power (Easy is 55 % of FTP).
+The same bands are used everywhere: the power zone bar on the screen, the web page and the floating window,
+each effort's name, the uploads' laps, and what counts as an effort (Moderate and up). To have
+intervals.icu agree, give its rowing power zones the same edges (44, 72, 88 and 116 % of the same FTP);
+nothing is copied between them, so that is set by hand. Without an FTP the same ratios are taken from your
+Easy power (Easy is 55 % of FTP), and an effort (20 % over Easy) is named at least Moderate. Other edges:
+`SRB_COACH_BANDS` (below).
 
 **Coaching in every interval but Recovery.** Efforts (Moderate and up) are coached as above, against your
 Easy shape (the Easy rowing just before). Easy rowing is coached too, against your **fresh Easy stroke**:
@@ -627,9 +634,10 @@ Ekris (Open Rowing Monitor), for whom smoothness and consistency matter most.
 **With your FTP.** On its own the coach judges efforts against your recent Easy rowing, and has to treat
 anything longer than 5 minutes as a new Easy pace (otherwise a warm-up ramping into the main set could pass
 for one long effort), which cuts off longer efforts. With your rowing FTP, an effort is anything Moderate or
-harder (67 % of FTP and up), with **no time limit**: it lasts until you drop back to Recovery or Easy. On a 45-minute
-class (FTP 185 W: Easy rowing 98-109 W, efforts 130-150 W, the last one 6 minutes) this found all eight
-efforts, where without an FTP the six-minute one was taken for a new Easy pace. The summary then lists the
+harder (72 % of FTP and up), with **no time limit**: it lasts until you drop back to Recovery or Easy. On a 45-minute
+class with a six-minute effort at the end, this found it whole, where without an FTP it was taken for a
+new Easy pace. Rowing under 72 % of FTP is Easy, as Peloton shows it, even in a step the class calls
+Moderate. The summary then lists the
 intensity ranges in watts and each effort's label (no FTP: rowing doesn't really have one), and the uploaded activity marks the efforts as its work intervals. The FTP comes from intervals.icu by itself (your rowing
 sport settings), read once each time the bridge starts (so after changing it there, restart the Pi or
 `sudo systemctl restart smartrow-bridge`), or set `SRB_COACH_FTP`. To check what intervals.icu has:
@@ -641,8 +649,9 @@ sport settings), read once each time the bridge starts (so after changing it the
 |---|---|---|
 | `SRB_COACH_START_PCT` | `20` | An interval is at least this % above your steady power (and 15 W) |
 | `SRB_COACH_MAX_MIN` | `5` | Longest effort, in minutes, to count as an interval; longer is a new Easy pace (only without an FTP: with one there is no limit) |
-| `SRB_COACH_FTP` | empty: from intervals.icu | Your rowing FTP in watts (the middle of Challenging). With it, intensities are labelled by % of FTP, and an effort is Moderate or harder (67 % and up) with no time limit. Empty: read from intervals.icu (Settings, Rowing, indoor FTP if set) each time the bridge starts, once [uploads](#optional-uploads-to-intervalsicu-and-strava) are set up (if it arrives during a row, it is used from the next session, so the bands don't move mid-row); `off`: none |
+| `SRB_COACH_FTP` | empty: from intervals.icu | Your rowing FTP in watts (the middle of Challenging). With it, intensities are labelled by % of FTP, and an effort is Moderate or harder (72 % and up) with no time limit. Empty: read from intervals.icu (Settings, Rowing, indoor FTP if set) each time the bridge starts, once [uploads](#optional-uploads-to-intervalsicu-and-strava) are set up (if it arrives during a row, it is used from the next session, so the bands don't move mid-row); `off`: none |
 | `SRB_COACH_W_PRIME` | empty: from intervals.icu | Your rowing W′ (J, or kJ under 1000): the work you can do above your FTP, taken as CP. With it the session card draws W′bal (Skiba’s model) and the summary says how low it went. Empty: read from intervals.icu (Settings, Rowing, W′) with the FTP; `off`: none |
+| `SRB_COACH_BANDS` | empty: Peloton's | Where Easy, Moderate, Challenging and Max start, in % of FTP, e.g. `44,72,88,116` (Peloton's, the default). For a different convention; the zone bar, the effort names, the laps and what counts as an effort all follow it. Your FTP is the middle of Challenging and Easy rowing about 55 % of it, so Easy must start under 55 and Moderate over it, and Challenging under 100 and Max over it; anything else is ignored (logged) and Peloton's are used |
 | `SRB_COACH_SENSITIVITY` | `normal` | How readily the cues speak up: `low`, `normal` or `high` |
 | `SRB_SESSION_DIR` | `/var/lib/smartrow-bridge/sessions` | Where session summaries are saved; `off` disables |
 | `SRB_HEART_RATE`, `SRB_HEART_RATE_TO_FITNESS` | `off`, `0` | [Heart rate strap](#optional-heart-rate-strap) read by the bridge, and whether it also goes to the fitness app (off: Peloton ignored the rowing data with it) |

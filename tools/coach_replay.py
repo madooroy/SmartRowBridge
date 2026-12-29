@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import logging
 import sys
@@ -217,7 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sensitivity", choices=("low", "normal", "high"), default="normal",
                    help="how readily the technique cues speak up (default normal)")
     p.add_argument("--ftp", type=float, help="your rowing FTP in watts (as SRB_COACH_FTP): efforts must reach "
-                   "67%% of it (Moderate), with no time limit")
+                   "72%% of it (Moderate), with no time limit")
+    p.add_argument("--bands", default=os.environ.get("SRB_COACH_BANDS", ""), help="where Easy, Moderate, Challenging and Max start, %% of FTP "
+                   "(default SRB_COACH_BANDS if set, else Peloton's 44,72,88,116), e.g. 44,67,89,113")
     p.add_argument("--w-prime", type=float, metavar="J",
                    help="W' in J (or kJ under 1000), with --ftp as CP: adds W'bal (as SRB_COACH_W_PRIME)")
     p.add_argument("--rower", metavar="NAME",
@@ -225,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--save", type=Path, metavar="DIR",
                    help="also write each session's summary file into DIR, as the bridge does")
     args = p.parse_args(argv)
+    try:
+        coach.set_bounds(coach.parse_bounds(args.bands))
+    except ValueError as exc:
+        p.error(f"--bands: {exc}")
     logging.disable(logging.INFO)  # the summary lines are printed below instead
     settings = CoachSettings(start_pct=args.start_pct, max_effort_s=args.max_min * 60,
                              sensitivity=args.sensitivity)

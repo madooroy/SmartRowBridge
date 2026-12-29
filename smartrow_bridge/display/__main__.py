@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from .. import coach as coach_mod
 from .. import status as status_file
 from . import screens
 from .app import Controller
@@ -235,8 +236,7 @@ def preview(directory: str) -> None:
     def with_hr(status, workout, bpm):
         """A status with heart rate and intervals.icu zones (tops in bpm), and the workout when given."""
         coach = {**(status.get("coach") or {}), "hr_zones": {"tops": [121, 140, 158, 178, 185], "max_hr": 185},
-                 "power_bands": [["Recovery", None, 92], ["Easy", 92, 141], ["Moderate", 141, 187],
-                                 ["Challenging", 187, 237], ["Max", 237, None]]}
+                 "power_bands": [list(b) for b in coach_mod.intensity_bands(210, None)]}
         if workout:
             coach["workout"] = workout
         return {**status, "metrics": {**status["metrics"], "heart_rate_bpm": bpm}, "coach": coach}

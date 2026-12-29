@@ -35,6 +35,7 @@ class Config:
     coach_sensitivity: str
     coach_ftp: str
     coach_w_prime: str
+    coach_bands: str
     session_dir: str
     heart_rate: str
     heart_rate_to_fitness: bool
@@ -113,7 +114,10 @@ def parse(argv: list[str] | None = None) -> Config:
                    help="coach: how readily the technique cues speak up (default normal)")
     p.add_argument("--coach-ftp", default=_env("SRB_COACH_FTP", ""),
                    help="coach: your rowing FTP in watts; empty = read it from intervals.icu (when set up), "
-                        "off = none. With it, an effort is Moderate or harder (67%% of FTP and up), with no time limit")
+                        "off = none. With it, an effort is Moderate or harder (72%% of FTP and up), with no time limit")
+    p.add_argument("--coach-bands", default=_env("SRB_COACH_BANDS", ""),
+                   help="coach: where Easy, Moderate, Challenging and Max start, in %% of FTP, e.g. "
+                        "44,72,88,116; empty = Peloton's bands (those)")
     p.add_argument("--coach-w-prime", default=_env("SRB_COACH_W_PRIME", ""),
                    help="coach: your rowing W' (J, or kJ under 1000) for W'bal, with the FTP as CP; empty = "
                         "read it from intervals.icu (when set up), off = no W'bal")

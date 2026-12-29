@@ -76,10 +76,12 @@ def laps(record: dict, strokes: list[dict], split_easy: bool = False) -> list[di
 
 
 def _recovery_w(record: dict) -> float:
-    """Below this power, rowing between efforts is Recovery (coach.FTP_BOUNDS_PCT / EASY_BOUNDS)."""
+    """Below this power, rowing between efforts is Recovery: where Easy starts, from the session's own
+    bands (coach.FTP_BOUNDS_PCT when it was rowed; older sessions: Peloton's 44 %)."""
+    easy_pct = ((record.get("ftp_bounds_pct") or [44.0])[0])
     if record.get("ftp"):
-        return record["ftp"] * 0.44
-    return (record.get("steady_power_w") or 0) * 0.80
+        return record["ftp"] * easy_pct / 100
+    return (record.get("steady_power_w") or 0) * round(easy_pct / 55.0, 2)
 
 
 def _easy_and_recovery(lap: dict, strokes: list[dict], recovery_w: float) -> list[dict]:

@@ -17,13 +17,14 @@ Elsewhere: Python 3.10+ with `pip install fit-tool`, run from this repository's 
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from smartrow_bridge import fitfile, sessions  # noqa: E402
+from smartrow_bridge import coach, fitfile, sessions  # noqa: E402
 from smartrow_bridge.coach import CoachSettings  # noqa: E402
 from tools import coach_replay  # noqa: E402
 
@@ -31,6 +32,10 @@ from tools import coach_replay  # noqa: E402
 def convert(csv_path: Path, out: Path, ftp: float | None = None) -> dict:
     """Write the FIT; returns a short summary {strokes, laps, distance_m, minutes}."""
     with tempfile.TemporaryDirectory() as tmp:
+        try:  # as the bridge would
+            coach.set_bounds(coach.parse_bounds(os.environ.get("SRB_COACH_BANDS", "")))
+        except ValueError as exc:
+            raise SystemExit(f"SRB_COACH_BANDS: {exc}") from None
         result = coach_replay.replay(csv_path, CoachSettings(), Path(tmp), ftp=ftp, rower="the rower")
         record = json.loads(result["saved"].read_text(encoding="utf-8"))
         strokes = sessions.read_strokes(tmp, record["id"]) or []

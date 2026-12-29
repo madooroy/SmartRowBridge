@@ -183,7 +183,7 @@ def note_for(record: dict) -> dict:
     hr = record.get("heart_rate")
     if hr:
         lines[-1] += f" Heart rate {hr['avg']} average, {hr['max']} max."
-    bands = bands_text(record.get("ftp"), record.get("steady_power_w"))
+    bands = bands_text(record.get("ftp"), record.get("steady_power_w"), record.get("power_bands"))
     if bands and intervals:
         source = None if record.get("ftp") else f"set from Easy rowing at {record.get('steady_power_w')} W"
         lines += ["", f"Intensities{', ' + source if source else ''}: {bands}."]

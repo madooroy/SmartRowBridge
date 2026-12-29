@@ -26,8 +26,8 @@ PERIOD = 60 / RATE
 class Rower:
     """Feeds strokes to a coach, 21 spm."""
 
-    def __init__(self, settings: coach.CoachSettings = coach.DEFAULT_SETTINGS, ftp=None) -> None:
-        self.coach = IntervalCoach(settings, ftp=ftp)
+    def __init__(self, settings: coach.CoachSettings | None = None, ftp=None) -> None:
+        self.coach = IntervalCoach(settings, ftp=ftp)  # (None: made now, so it follows set_bounds)
         self.t = 0.0
         self.count = 0
         self.summaries = []
@@ -236,7 +236,7 @@ class FtpTest(unittest.TestCase):
     def test_warmup_below_the_floor_is_not_an_effort(self):
         r = Rower(ftp=185)
         r.row(40, 80)  # easy start
-        r.row(200, 105)  # into steady rowing: 31 % more, but under Moderate (67 % of FTP)
+        r.row(200, 105)  # into steady rowing: 31 % more, but under Moderate (72 % of FTP)
         self.assertEqual(r.summaries, [])
         self.assertIsNone(r.state().get("live"))
 
@@ -483,9 +483,90 @@ class IntensityTest(unittest.TestCase):
         self.assertAlmostEqual(r.coach.first_time, r.t - 4 * PERIOD)
 
     def test_bands_in_watts(self):
-        self.assertEqual(coach.bands_text(185, None), "Recovery under 81 W, Easy 81\u2013124 W, "
-                         "Moderate 124\u2013165 W, Challenging 165\u2013209 W, Max over 209 W")
-        self.assertTrue(coach.bands_text(None, 100).startswith("Recovery under 80 W, Easy 80\u2013122 W"))
+        # Peloton's bands: 44 / 72 / 88 / 116 % of the FTP (the Challenging mid)
+        self.assertEqual(coach.bands_text(185, None), "Recovery under 81 W, Easy 81\u2013133 W, "
+                         "Moderate 133\u2013163 W, Challenging 163\u2013215 W, Max over 215 W")
+        self.assertTrue(coach.bands_text(None, 100).startswith("Recovery under 80 W, Easy 80\u2013131 W"))
+
+    def test_peloton_bands_match_the_class_targets(self):
+        # Peloton's 10-level row targets (unrounded watts, levels 3-10): each band edge as a % of
+        # that level's Challenging mid lands within 2 points of the bands at every level.
+        levels = {10: (171, 278, 340, 383, 449), 9: (136, 219, 270, 302, 350), 8: (108, 175, 219, 249, 286),
+                  7: (89, 145, 179, 203, 236), 6: (71, 117, 142, 163, 188), 5: (57, 92, 115, 130, 149),
+                  4: (46, 75, 92, 104, 120), 3: (36, 58, 71, 81, 94)}
+        for level, (easy, moderate, challenging, mid, top) in levels.items():
+            for watts, edge in zip((easy, moderate, challenging, top), coach.PELOTON_BOUNDS_PCT):
+                self.assertAlmostEqual(100 * watts / mid, edge, delta=2.0, msg=f"level {level}")
+
+    def test_a_light_first_effort_does_not_hide_the_rest(self):
+        # FTP 185: Moderate starts at 133 W. A first push at 130 W is Easy by Peloton's bands; the
+        # Easy reference must come back down after it, so the efforts after it are still found.
+        r = Rower(ftp=185)
+        r.row(200, 100)
+        for watts in (130, 140, 144, 150):
+            r.row(30, watts)
+            r.row(40, 100)  # (under 0.8 x the 130 W push: once skipped as easy paddling)
+        r.row(120, 140)
+        r.row(40, 100)
+        found = [round(i.power_w) for i in r.coach.intervals]
+        self.assertEqual(len([w for w in found if w >= 138]), 4, found)
+        r = Rower(ftp=185)  # ... and with short rests between the pushes
+        r.row(200, 100)
+        for watts in (130, 140, 144, 150):
+            r.row(30, watts)
+            r.row(12, 100)
+        r.row(120, 140)
+        r.row(40, 100)
+        found = [round(i.power_w) for i in r.coach.intervals]
+        self.assertEqual(len([w for w in found if w >= 138]), 4, found)
+        self.assertLess(r.coach.steady_power(), 115)
+
+    def test_recovery_paddling_is_not_the_easy_stroke(self):
+        r = Rower(ftp=185)
+        r.row(200, 125, length=115)
+        for _ in range(5):
+            r.row(30, 160)
+            r.row(35, 90, length=100)  # paddling: Easy by the FTP (49 %), but well under Easy rowing
+            r.row(8, 125, length=115)
+        self.assertTrue(all(s.stroke_length_cm == 115 for s in r.coach.shape))
+        self.assertEqual(len(r.coach.intervals), 5)
+
+    def test_an_effort_that_sags_is_still_moderate(self):
+        r = Rower(ftp=185)
+        r.row(200, 100)
+        r.row(10, 136)
+        r.row(40, 128)  # under Moderate's 133 W, but still the effort
+        r.row(40, 100)
+        self.assertEqual([i.intensity for i in r.coach.intervals], ["Moderate"])
+
+    def test_without_an_ftp_an_effort_is_at_least_moderate(self):
+        r = Rower()
+        r.row(200, 100)
+        for _ in range(2):
+            r.row(30, 127)  # 27 % over Easy: an effort, under where Moderate starts against Easy (1.31x)
+            r.row(40, 100)
+        self.assertEqual([i.intensity for i in r.coach.intervals], ["Moderate", "Moderate"])
+
+    def test_own_bands(self):
+        self.assertIsNone(coach.parse_bounds(""))
+        self.assertIsNone(coach.parse_bounds(" Peloton "))
+        self.assertEqual(coach.parse_bounds("44, 67, 89, 113"), (44.0, 67.0, 89.0, 113.0))
+        for bad in ("44,72,88", "44,88,72,116", "a,b,c,d", "0,72,88,116", "44,72,88,400", "10,20,30,40",
+                    "44,72,100,116", "55,75,90,105", "60,75,90,110"):
+            with self.assertRaises(ValueError, msg=bad):
+                coach.parse_bounds(bad)
+        try:
+            coach.set_bounds((40.0, 70.0, 90.0, 120.0))
+            self.assertEqual(coach.bands_text(100, None), "Recovery under 40 W, Easy 40\u201370 W, "
+                             "Moderate 70\u201390 W, Challenging 90\u2013120 W, Max over 120 W")
+            c = IntervalCoach(ftp=100)
+            self.assertEqual(c.settings.ftp_floor_pct, 70.0)  # efforts start where Moderate does
+            self.assertEqual(c.intensity(85), "Moderate")
+            self.assertEqual(c.session_summary()["ftp_bounds_pct"], [40.0, 70.0, 90.0, 120.0])
+        finally:
+            coach.set_bounds(None)
+        self.assertEqual(coach.FTP_BOUNDS_PCT, coach.PELOTON_BOUNDS_PCT)
+        self.assertEqual(IntervalCoach().settings.ftp_floor_pct, 72.0)
         self.assertEqual(coach.bands_text(None, None), "")
 
     def test_labels_by_percent_of_ftp(self):
@@ -1025,7 +1106,7 @@ class HardStartTest(unittest.TestCase):
         r = Rower(ftp=160)
         r.row(400, 162)  # about 19 minutes at threshold, no warm-up
         r.row(80, 70)  # recovery
-        r.row(20, 115)  # a Moderate surge
+        r.row(20, 125)  # a Moderate surge (78 % of FTP)
         r.row(30, 70)
         efforts = r.coach.intervals
         self.assertEqual([i.intensity for i in efforts], ["Challenging", "Moderate"])

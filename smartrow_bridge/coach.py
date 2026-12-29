@@ -171,16 +171,46 @@ CUE_MIN = 6  # strokes into an effort before the first cue
 DRIVE_END_FRACTION = 0.05  # the drive ends at the last sample above this share of the stroke's peak
 GOOD_FINISH, OK_FINISH = 0.95, 0.88  # summary colours (fixed, so screens agree across settings)
 PEAK_SPREAD_RATIO, PEAK_SPREAD_MIN = 1.5, 3.0  # peak spread flagged above both: x steady, and steady + this (% of drive)
-# Intensity labels, as Peloton's row classes name them. Peloton's targets sit at fixed shares of
-# the Challenging mid target at every level (levels 1-10 within about 1 %): Easy 44-72 % (mid 55),
-# Moderate 72-88 (mid 79), Challenging 88-116 (mid 100), Max 116-138 (mid 126); below Easy is
-# Recovery. With the FTP as the Challenging mid (as the rower's Peloton targets table sets it), an
-# interval is labelled by its average power with boundaries half-way between the mid targets, so a
-# slightly light effort still gets the name it was aimed at. Without an FTP the same boundaries are
-# taken relative to Easy rowing (the steady reference, Easy mid = 55 %).
+# Intensity bands: Peloton's, as its row classes name them, so the coach, the Peloton app and the
+# rower's intervals.icu zones agree at the same watts. Peloton's pace targets sit at fixed shares of
+# the Challenging mid target at every level (levels 3-10 of its 10-level table within about 2 %):
+# Easy 44-72 % (mid 55), Moderate 72-88 (mid 79), Challenging 88-116 (mid 100), Max 116 and up
+# (mid 125); below Easy is Recovery. The FTP is the Challenging mid. Without an FTP the same bands are
+# taken relative to Easy rowing (the steady reference, Easy mid = 55 %). SRB_COACH_BANDS sets other
+# edges (set_bounds); every use reads these module values, so set them before the coach is made.
 INTENSITIES = ("Recovery", "Easy", "Moderate", "Challenging", "Max")
-FTP_BOUNDS_PCT = (44.0, 67.0, 89.0, 113.0)
-EASY_BOUNDS = tuple(round(b / 55.0, 2) for b in FTP_BOUNDS_PCT)  # 0.80, 1.22, 1.62, 2.05
+PELOTON_BOUNDS_PCT = (44.0, 72.0, 88.0, 116.0)
+EASY_MID_PCT = 55.0
+FTP_BOUNDS_PCT = PELOTON_BOUNDS_PCT
+EASY_BOUNDS = tuple(round(b / EASY_MID_PCT, 2) for b in FTP_BOUNDS_PCT)  # 0.8, 1.31, 1.6, 2.11
+
+
+def parse_bounds(text: str) -> tuple | None:
+    """SRB_COACH_BANDS: four rising % of FTP where Easy, Moderate, Challenging and Max start, e.g.
+    "44,72,88,116"; empty or "peloton": None (Peloton's). Raises ValueError for anything else."""
+    text = (text or "").strip().lower()
+    if text in ("", "peloton"):
+        return None
+    try:
+        vals = tuple(float(v) for v in text.replace(";", ",").replace(" ", ",").split(",") if v)
+    except ValueError:
+        raise ValueError(f"not numbers: {text!r}") from None
+    if len(vals) != 4:
+        raise ValueError(f"needs four numbers (where Easy, Moderate, Challenging and Max start), got {len(vals)}")
+    if not 0 < vals[0] < vals[1] < vals[2] < vals[3] <= 300:
+        raise ValueError("the four numbers must rise, from above 0 to at most 300 (% of FTP)")
+    if not vals[0] < EASY_MID_PCT < vals[1]:
+        raise ValueError(f"Easy rowing ({EASY_MID_PCT:g} % of FTP, Peloton's Easy middle) must be inside Easy")
+    if not vals[2] < 100 < vals[3]:
+        raise ValueError("the FTP (100 %) is the middle of Challenging: it must start under 100 and Max over it")
+    return vals
+
+
+def set_bounds(pcts: tuple | None) -> None:
+    """Use these band edges (% of FTP), or Peloton's for None."""
+    global FTP_BOUNDS_PCT, EASY_BOUNDS
+    FTP_BOUNDS_PCT = tuple(pcts) if pcts else PELOTON_BOUNDS_PCT
+    EASY_BOUNDS = tuple(round(b / EASY_MID_PCT, 2) for b in FTP_BOUNDS_PCT)
 
 
 def intensity_bands(ftp: float | None, easy_w: float | None) -> list[tuple[str, int | None, int | None]]:
@@ -194,10 +224,11 @@ def intensity_bands(ftp: float | None, easy_w: float | None) -> list[tuple[str, 
     return list(zip(INTENSITIES, [None, *cuts], [*cuts, None]))
 
 
-def bands_text(ftp: float | None, easy_w: float | None) -> str:
-    """'Recovery under 81 W, Easy 81-124 W, ..., Max over 209 W' (empty without either)."""
+def bands_text(ftp: float | None, easy_w: float | None, bands: list | None = None) -> str:
+    """'Recovery under 81 W, Easy 81-133 W, ..., Max over 215 W' (empty without either). bands: a
+    session's own power_bands ([label, from W, to W] each), as it was rowed, in place of today's."""
     parts = []
-    for label, lo, hi in intensity_bands(ftp, easy_w):
+    for label, lo, hi in (bands or intensity_bands(ftp, easy_w)):
         parts.append(f"{label} under {hi} W" if lo is None else f"{label} over {lo} W" if hi is None
                      else f"{label} {lo}\u2013{hi} W")
     return ", ".join(parts)
@@ -239,7 +270,7 @@ class CoachSettings:
     # With your FTP known (IntervalCoach.ftp): an effort is Moderate and above (this % of it), so
     # a warm-up ramping into Easy rowing can't pass for one, and an effort lasts as long as you
     # hold it: no time limit (max_effort_s applies only without an FTP).
-    ftp_floor_pct: float = FTP_BOUNDS_PCT[1]
+    ftp_floor_pct: float = field(default_factory=lambda: FTP_BOUNDS_PCT[1])  # where Moderate starts
 
     def __post_init__(self) -> None:
         if self.sensitivity not in SENSITIVITY:
@@ -732,11 +763,11 @@ class _Effort:
 
 
 class IntervalCoach:
-    def __init__(self, settings: CoachSettings = DEFAULT_SETTINGS, ftp: float | None = None,
+    def __init__(self, settings: CoachSettings | None = None, ftp: float | None = None,
                  reference=None) -> None:
         """reference: a callable returning the last session's fresh Easy stroke (sessions.
         latest_fresh_easy), called whenever a new session starts; None: always learn it today."""
-        self.settings = settings
+        self.settings = settings or CoachSettings()  # (made now: its effort floor follows set_bounds)
         self.ftp = ftp  # rowing FTP, W (SRB_COACH_FTP, or from intervals.icu); None: efforts by steady alone
         self.w_prime: float | None = None  # W', J (from intervals.icu, or SRB_COACH_W_PRIME): for W'bal, with the FTP as CP
         self.reference = reference
@@ -770,6 +801,13 @@ class IntervalCoach:
                 return "Easy"
             x, bounds = watts / base, EASY_BOUNDS
         return INTENSITIES[sum(x >= b for b in bounds)]
+
+    def effort_intensity(self, watts: float) -> str:
+        """An effort's band, as Peloton names it, but at least Moderate: an effort starts at Moderate
+        (with an FTP) or 20 % over Easy rowing (without), and one that sags a little under it as it goes
+        on, or starts short of Moderate against Easy, is still a Moderate effort, not Easy rowing."""
+        label = self.intensity(watts)
+        return "Moderate" if label in ("Recovery", "Easy") else label
 
     def _start_at(self, base: float) -> float:
         """Smoothed power at which an effort starts."""
@@ -1042,6 +1080,11 @@ class IntervalCoach:
             return  # a row that starts hard (a threshold block, a test) mustn't become the Easy reference
         if self.ready and (stroke_power(s) < base * EASY_RATIO or self.intensity(stroke_power(s)) == "Recovery"):
             return
+        if self.ready and self.ftp and stroke_power(s) >= base + self.settings.start_min_w:
+            # With an FTP: clearly over Easy rowing but short of Moderate (an effort's start) is a light
+            # push, not Easy rowing. Learned, it would raise the bar (the start is Easy + 15 W too) and
+            # hide the efforts after it, a little more with each one.
+            return
         self.steady.append(s)
         elapsed = s.time - self.first_time
         if elapsed >= FRESH_FROM_S:
@@ -1178,7 +1221,7 @@ class IntervalCoach:
         local_lengths = [s.stroke_length_cm for s in local]
         stall_pct, stall_cm = stall_stats(strokes)
         cut = [x for x in lengths if ref["length_cm"] and x < ref["length_cm"] * (1 - SHORT_STROKE_PCT / 100)]
-        intensity = self.intensity(statistics.fmean(stroke_power(s) for s in strokes))
+        intensity = self.effort_intensity(statistics.fmean(stroke_power(s) for s in strokes))
         return IntervalSummary(
             index=len(self.intervals) + 1,
             duration_s=strokes[-1].time - strokes[0].time + period,
@@ -1232,7 +1275,7 @@ class IntervalCoach:
         window = self._window()
         curve = mean_curve(window)
         ref = self.effort_ref()
-        expect = self.expected(self.intensity(statistics.fmean(stroke_power(s) for s in window)))
+        expect = self.expected(self.effort_intensity(statistics.fmean(stroke_power(s) for s in window)))
         ratio = back_share(curve) / ((ref["back_share"] * expect) or 1)
         if not ref["back_share"]:  # no Easy rowing yet to compare with
             return 1.0, 0.0, 0.0
@@ -1322,6 +1365,7 @@ class IntervalCoach:
             "ftp": round(self.ftp) if self.ftp else None,
             # For shading the photo cards: the intensity bands in watts, and the heart-rate zones.
             "power_bands": [list(b) for b in intensity_bands(self.ftp, self.steady_power())],
+            "ftp_bounds_pct": list(FTP_BOUNDS_PCT),
             "hr_zones": self.hr_zones,
             "settings": {"start_pct": None if self.ftp else self.settings.start_pct,
                          "max_effort_min": None if self.ftp else self.max_effort_s / 60,
@@ -1532,7 +1576,7 @@ class IntervalCoach:
             span_m, span_s = strokes[-1].distance_m - first.distance_m, strokes[-1].time - first.time
             out["live"] = {
                 "index": len(self.intervals) + 1,
-                "intensity": self.intensity(avg_w),
+                "intensity": self.effort_intensity(avg_w),
                 "avg_power_w": round(avg_w),
                 "avg_pace_s": round(500.0 * span_s / span_m, 1) if span_m > 0 and span_s > 0 else None,
                 "elapsed_s": round(max(0.0, now - first.time)),
