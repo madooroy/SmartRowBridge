@@ -6,7 +6,7 @@
 #   classes.json  the Classes page's index (class plans, intensity, what you've taken)
 #   sync.json     when it was last updated
 #   history.json  your Peloton workout history (class ids and dates)
-#   classes/      pages GitHub shows: each length newest or hardest first, the ones you've taken, a skyline each
+#   classes/      pages GitHub shows: each length newest, hardest or easiest first, the ones you've taken, a skyline each
 # Never copied: the Peloton sign-in, intervals.icu or Strava keys, your rows or settings.
 # Set up once with tools/setup_library.sh OWNER/NAME. Until then this does nothing.
 # Safety: it pushes ONLY after GitHub confirms the repository is not public (an anonymous look-up
@@ -72,7 +72,7 @@ cat > README.md <<'MD'
 
 Copied daily by the Pi (SmartRowBridge `tools/publish_library.sh`). Keep this repository private.
 
-**[Browse the Peloton row classes](classes/README.md)**: by length, newest or hardest first, with skylines.
+**[Browse the Peloton row classes](classes/README.md)**: by length, newest, hardest or easiest first, with skylines.
 
 - `peloton/classes.json`: the class library as indexed by `tools/peloton_plans.py index`
 - `peloton/sync.json`: when the library and your history were last updated

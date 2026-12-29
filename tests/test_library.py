@@ -98,6 +98,19 @@ class LibraryPagesTest(unittest.TestCase):
             self.assertIn("06:17", (out / "README.md").read_text())
             self.assertIn("abc", (out / "taken.md").read_text())
             self.assertNotIn("def", (out / "taken.md").read_text())
+            self.assertIn("easiest first](30-min-easiest.md)", (out / "README.md").read_text())
+
+            # easiest first: lowest IF first, a class without one last
+            more = [self.CLASS, {**self.CLASS, "id": "low", "if": 0.55}, {**self.CLASS, "id": "none", "if": None},
+                    {**self.CLASS, "id": "high", "if": 0.9}]
+            src.write_text(json.dumps({"classes": more}))
+            library_pages.build(src, out, "")
+            page = (out / "30-min-easiest.md").read_text()
+            self.assertLess(page.index("classId=low"), page.index("classId=abc"))
+            self.assertLess(page.index("classId=abc"), page.index("classId=high"))
+            self.assertLess(page.index("classId=high"), page.index("classId=none"))
+            self.assertIn("[hardest first](30-min-hardest.md)", page)
+            self.assertIn("[newest first](30-min.md)", page)
             (out / "sky" / "gone.svg").write_text("old")
             library_pages.build(src, out, "")
             self.assertFalse((out / "sky" / "gone.svg").exists())  # a class no longer listed loses its skyline

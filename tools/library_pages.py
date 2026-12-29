@@ -7,6 +7,7 @@ Writes into OUT_DIR (tools/publish_library.sh runs it on the copy of the private
     README.md              lengths, with counts and links
     <m>-min.md             each class length, newest first
     <m>-min-hardest.md     the same, highest intensity (IF) first
+    <m>-min-easiest.md     the same, lowest intensity (IF) first (classes without an IF last)
     taken.md               the classes you've taken, most recent first
     sky/<id>.svg           one skyline per class, drawn like the Pi's Classes page (violet = drill)
 Skylines are only rewritten when they change, so a daily copy stays small. Standard library only.
@@ -122,9 +123,12 @@ def build(classes_json: Path, out: Path, updated: str) -> dict:
     for m, group in by_len.items():
         newest = sorted(group, key=lambda c: -c["d"])
         hardest = sorted(group, key=lambda c: (-(c.get("if") or 0), -c["d"]))
-        for name, rows, order, other in ((f"{m}-min", newest, "newest first", f"[hardest first]({m}-min-hardest.md)"),
-                                         (f"{m}-min-hardest", hardest, "highest intensity (IF) first",
-                                          f"[newest first]({m}-min.md)")):
+        easiest = sorted(group, key=lambda c: (c.get("if") is None, c.get("if") or 0, -c["d"]))
+        orders = ((f"{m}-min", newest, "newest first"), (f"{m}-min-hardest", hardest, "highest intensity (IF) first"),
+                  (f"{m}-min-easiest", easiest, "lowest intensity (IF) first"))
+        labels = {f"{m}-min": "newest first", f"{m}-min-hardest": "hardest first", f"{m}-min-easiest": "easiest first"}
+        for name, rows, order in orders:
+            other = " · ".join(f"[{labels[n]}]({n}.md)" for n, _, _ in orders if n != name)
             text = (f"# {m}-minute row classes\n\n{nav(lengths, f'{m}-min')}\n\n"
                     f"{len(rows)} classes, {order} ({other}). Each title opens the class in Peloton.\n\n"
                     f"{key()}\n\n{HEAD}\n" + "\n".join(row(c) for c in rows) + "\n")
@@ -135,7 +139,8 @@ def build(classes_json: Path, out: Path, updated: str) -> dict:
                      f"# Classes you've taken\n\n{nav(lengths, 'taken')}\n\n{len(taken)} classes, most recently "
                      f"taken first.\n\n{key()}\n\n{HEAD}\n" + "\n".join(row(c) for c in taken) + "\n")
 
-    lines = [f"| [{m} minutes]({m}-min.md) | {len(by_len[m])} | [hardest first]({m}-min-hardest.md) |" for m in lengths]
+    lines = [f"| [{m} minutes]({m}-min.md) | {len(by_len[m])} | [hardest first]({m}-min-hardest.md) · "
+             f"[easiest first]({m}-min-easiest.md) |" for m in lengths]
     write_if_changed(out / "README.md",
                      f"# Peloton row classes\n\n{len(classes)} classes with a plan. {stamp}\n\n"
                      f"| Length | Classes | |\n|---|--:|---|\n" + "\n".join(lines) +
