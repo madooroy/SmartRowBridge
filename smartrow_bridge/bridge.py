@@ -19,6 +19,7 @@ if TYPE_CHECKING:  # imported for real in run(), in the background (see _load_pe
 
 log = logging.getLogger(__name__)
 
+SAVED_SHOW_S = 300.0  # after a row is saved and uploaded, the page offers Drills and Discard this long
 READ_AHEAD_CHECK_S = 30.0  # between rows, how often the saved sessions are checked for changes
 
 
@@ -295,7 +296,107 @@ class Bridge:
             uploads=self.uploader.snapshot() if self.uploader else None,
             finish=self._finish_result,
             drill=self.recorder.drill_on() if self.recorder else False,
+            saved=self._saved_status(),
         )
+
+    # ------------------------------------------------------------------ the row just saved
+    # Once a row is saved as complete (Done, or no stroke for sessions.END_AFTER_S), the page says so, with
+    # its uploads, until rowing starts again; it offers Drills and Discard for that row until SAVED_SHOW_S
+    # after its uploads went, and Upload now while they wait. Those are their own requests ("saved_drill",
+    # "saved_discard", with the session's id), sent only by the page's box: the Pi's buttons keep acting on
+    # the live session, or the one about to start, as before.
+
+    def _note_saved(self, session: str, how: str) -> None:
+        seen = self.__dict__.setdefault("_saved_seen", set())
+        if session in seen and how == "auto":
+            return  # noted once; cleared since (rowing again): not again
+        seen.add(session)
+        record = sessions.read_session(self.cfg.session_dir, session) or {}
+        c, before = self.coach, getattr(self, "_saved", None)
+        same = before is not None and before["session"] == session  # (Y after it saved by itself)
+        self._saved = {"session": session, "how": how, "elapsed_s": record.get("elapsed_s"),
+                       "distance_m": record.get("distance_m"), "drill": bool(record.get("drill")),
+                       "late_drill": bool(same and before.get("late_drill")),
+                       "coach_session": c.session if c else None, "strokes": c.strokes_total if c else 0,
+                       "uploaded_at": before["uploaded_at"] if same else None,
+                       "noted_at": before["noted_at"] if same else time.time()}
+
+    def _saved_now(self) -> dict | None:
+        """The row just saved, until rowing starts again."""
+        rec, c = self.recorder, self.coach
+        if rec is not None and (sid := rec.saved_id()):
+            if getattr(self, "_saved", None) is None or self._saved["session"] != sid:
+                self._note_saved(sid, "auto")
+        saved = getattr(self, "_saved", None)
+        if saved is None:
+            return None
+        if c is not None and (c.strokes_total > saved["strokes"] if c.session == saved["coach_session"]
+                              else c.strokes_total > 0):
+            if rec is not None and rec._id == saved["session"] and rec.current() is not None:
+                # the same row, resumed (not a new one after Done): noted again when it stops
+                self.__dict__.setdefault("_saved_seen", set()).discard(saved["session"])
+            self._saved = None  # rowing again: that row is behind you
+            return None
+        if rec is not None and rec._id == saved["session"] and not saved["late_drill"]:
+            saved["drill"] = rec.drill  # marked or unmarked live (Pi's B, the page's live buttons)
+        snap = (self.uploader.snapshot() if self.uploader else None) or {}
+        latest = snap.get("latest") or {}
+        states = set((latest.get("dests") or {}).values()) if latest.get("id") == saved["session"] else set()
+        saved["states"] = states
+        if saved["uploaded_at"] is None:
+            if states and states <= {"sent", "failed"}:
+                saved["uploaded_at"] = time.time()
+            elif not snap.get("configured") or (not states and time.time() - saved["noted_at"] > 30):
+                saved["uploaded_at"] = time.time()  # nothing to upload to (or not this row)
+        return saved
+
+    def _saved_status(self) -> dict | None:
+        saved = self._saved_now()
+        if saved is None:
+            return None
+        left = (None if saved["uploaded_at"] is None
+                else max(0, round(SAVED_SHOW_S - (time.time() - saved["uploaded_at"]))))
+        states = saved.get("states") or set()
+        live = (self.recorder is not None and self.recorder.current() is not None
+                and self.recorder._id == saved["session"])
+        return {k: saved[k] for k in ("session", "how", "elapsed_s", "distance_m", "drill")} | {
+            "left_s": left, "waiting": "later" in states,
+            # the coach hasn't started over and nothing has gone yet: a live drills mark can still be undone
+            "undrill": bool(saved["drill"] and not saved["late_drill"] and live and not (states & {"sent", "failed"})),
+            "uploaded": bool(states) and states <= {"sent"}, "failed": "failed" in states}
+
+    def _saved_target(self, request: dict) -> dict | None:
+        """The saved row a page request names, while the page may still act on it."""
+        saved = self._saved_now()
+        if saved is None or request.get("session") != saved["session"]:
+            return None
+        if saved["uploaded_at"] is not None and time.time() - saved["uploaded_at"] > SAVED_SHOW_S:
+            return None
+        return saved
+
+    def _late_drill(self, session: str) -> None:
+        """Mark a saved row as drills, and rewrite what it was uploaded as (in a thread)."""
+        from . import uploads
+        with sessions.RECORD_LOCK:  # read and write in one step: the uploader writes its marks too
+            record = sessions.read_session(self.cfg.session_dir, session)
+            if record is None:
+                return
+            sessions.save(self.cfg.session_dir, sessions.as_drill(record))
+        if self.uploader is None:
+            log.info("Session %s marked as drills after it was saved", session)
+            return
+        time.sleep(1)
+        for _ in range(120):  # an upload of it in flight (or about to go) was built before: wait, then rewrite
+            if self.uploader.sending_session()[0] != session and not getattr(self.uploader, "_busy", False):
+                break
+            time.sleep(1)
+        record = sessions.read_session(self.cfg.session_dir, session) or {}
+        if not any(uploads._mark(record, d) for d in uploads.ACTIVITIES):
+            log.info("Session %s marked as drills after it was saved (not uploaded yet: it goes as drills)", session)
+            return
+        code = uploads._update(self.uploader.settings, session, None, None)
+        log.info("Session %s marked as drills after it was saved; its uploads %s", session,
+                 "rewritten" if code == 0 else "NOT rewritten (see above); uploads --update ID retries")
 
     def _spawn_thread(self, fn, *args) -> None:
         """fn(*args) in a thread, its task kept until done; a failure is logged."""
@@ -329,6 +430,9 @@ class Bridge:
             getattr(self, "web_request_file", status.WEB_REQUEST_PATH))
         if not request:
             return
+        if request.get("action") in ("saved_drill", "saved_discard"):
+            self._handle_saved(request)
+            return
         if request.get("action") == "discard":
             session, sent = self.recorder.discard() if self.recorder else (None, [])
             if self.uploader and session:  # an upload in flight finishes anyway: say where that copy is
@@ -337,6 +441,8 @@ class Bridge:
                     sent = [*sent, dest]
             if self.coach and self.coach.strokes_total:
                 self.coach.reset()  # rowing again is a new session
+            if session and getattr(self, "_saved", None) and self._saved["session"] == session:
+                self._saved = None
             if session:
                 log.info("Session discarded: %s (from the screen)%s", session,
                          f"; already uploaded to {', '.join(sent)}" if sent else "")
@@ -358,6 +464,7 @@ class Bridge:
         if session:
             self.coach.reset()  # rowing again is a new session
             log.info("Session finished: %s (from the screen)", session)
+            self._note_saved(session, "done")
         elif self.uploader and self.uploader.latest_waiting():
             # Already saved as complete, its uploads waiting for the session to be over for good.
             session = self.uploader.latest_waiting()
@@ -366,6 +473,43 @@ class Bridge:
         if self.uploader:
             self.uploader.check_now(request.get("token"))
         self._finish_result = {"token": request.get("token"), "session": session}
+
+    def _handle_saved(self, request: dict) -> None:
+        """Drills or Discard from the page's box for the row just saved (its id in the request)."""
+        token, action = request.get("token"), request["action"]
+        saved = self._saved_target(request)
+        if saved is None:
+            self._finish_result = {"token": token, "action": action[6:], "session": None, "after": True}
+            return
+        session, rec = saved["session"], self.recorder
+        if action == "saved_discard":
+            if self.uploader:  # an upload in flight finishes anyway: say where that copy is
+                in_flight, dest = self.uploader.sending_session()
+            else:
+                in_flight, dest = None, None
+            record = sessions.read_session(self.cfg.session_dir, session) or {}
+            sent = [d for d, mark in (record.get("uploads") or {}).items() if mark and not mark.get("failed")]
+            if in_flight == session and dest and dest not in sent:
+                sent.append(dest)
+            sessions.discard_files(self.cfg.session_dir, session)
+            if rec is not None:
+                rec.forget(session)
+            if self.coach and self.coach.session == saved["coach_session"] and self.coach.strokes_total:
+                self.coach.reset()  # rowing on is a new session, not this one again
+            self._saved = None
+            if self.uploader:
+                self.uploader.check_now(token)
+            log.info("Session discarded: %s (from the page, after it was saved)%s", session,
+                     f"; already uploaded to {', '.join(sent)}" if sent else "")
+            self._finish_result = {"token": token, "action": "discard", "session": session, "uploaded": sent,
+                                   "after": True}
+            return
+        if not saved["drill"]:  # saved_drill: drills from now on (no way back from here)
+            saved["drill"] = saved["late_drill"] = True
+            if rec is not None:
+                rec.mark_saved_drill(session)
+            self._spawn_thread(self._late_drill, session)
+        self._finish_result = {"token": token, "action": "drill", "drill": True, "session": session, "after": True}
 
     def _curve(self, curve: list[int], now: float) -> None:
         """A stroke's force curve, before the stroke itself: on the screens at once."""

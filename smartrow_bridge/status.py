@@ -51,6 +51,7 @@ def build(
     uploads: dict | None = None,
     finish: dict | None = None,
     drill: bool = False,
+    saved: dict | None = None,
 ) -> dict:
     m = asdict(metrics)
     for key in ("last_stroke_time", "stopped"):
@@ -71,6 +72,7 @@ def build(
         "uploads": uploads,  # smartrow_bridge.uploads.Uploader.snapshot(), or None without session saving
         "finish": finish,  # the last "Done" request handled: {"token", "session"} (see request_path)
         "drill": drill,  # this session is marked as drills (B held on the screen)
+        "saved": saved,  # the row just saved: {"session", "how", "elapsed_s", "distance_m", "drill", "left_s"}
     }
 
 

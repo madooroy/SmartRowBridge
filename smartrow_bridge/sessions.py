@@ -147,6 +147,24 @@ class SessionRecorder:
         """Whether the last write saved the session as complete (rowing has stopped)."""
         return bool(self._written and self._written[1])
 
+    def saved_id(self) -> str | None:
+        """The session last saved as complete (rowing stopped, or Done), even after the coach starts
+        over; None before that, or once it is discarded."""
+        return self._id if self.completed() else None
+
+    def mark_saved_drill(self, session: str) -> None:
+        """That session, already saved, is now drills (the bridge rewrites its file): if rowing
+        resumes it stays drills, and nothing is written back over it until then."""
+        if self._id == session:
+            self.drill = True
+            if self._written is not None:
+                self._written = (self._written[0], self._written[1], True)
+
+    def forget(self, session: str) -> None:
+        """That session was discarded or changed after it was saved: never write it again."""
+        if self._id == session:
+            self._id, self._session, self._written = None, None, None
+
     def current(self) -> tuple[str, float] | None:
         """The session being recorded: (id, monotonic time of its first stroke, the strokes file's t = 0),
         or None before it is saved (fewer than MIN_STROKES strokes) or after it is discarded."""

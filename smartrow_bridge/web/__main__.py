@@ -23,8 +23,10 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import time
+import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -77,7 +79,10 @@ def status_payload(path: str, now: float | None = None) -> dict:
 
 
 # The page's end-of-row buttons: the screen's Y (finish), B held (drill) and X held (discard).
-SESSION_ACTIONS = {"/session/finish": "finish", "/session/drill": "drill", "/session/discard": "discard"}
+SESSION_ACTIONS = {"/session/finish": "finish", "/session/drill": "drill", "/session/discard": "discard",
+                   # the page's box for the row just saved: that row only, named by its id
+                   "/session/saved-drill": "saved_drill", "/session/saved-discard": "saved_discard"}
+SESSION_ID = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}([0-9]{2})?$")
 
 def own_host(host: str) -> bool:
     """A Host this page is served as: an IP address, localhost, NAME.local, the Pi's own name, or one
@@ -220,6 +225,12 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
             request = {"action": action, "token": token}
             if action == "drill":
                 request["on"] = "on=0" not in query.split("&")
+            if action.startswith("saved_"):
+                session = urllib.parse.parse_qs(query).get("session", [""])[0]
+                if not SESSION_ID.match(session):
+                    self._send(HTTPStatus.BAD_REQUEST, b"Which row?\n", "text/plain; charset=utf-8")
+                    return
+                request["session"] = session
             try:
                 status_file.write(request_file, request)
             except OSError as exc:

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import smartrow_bridge.bridge as bridge_mod
 from smartrow_bridge import coach, sessions
 from smartrow_bridge.protocol import RowingMetrics
 from tests.test_coach import FULL, SHORT, Rower
@@ -345,6 +346,132 @@ class RecorderTest(unittest.TestCase):
             t.join()
         marks = sessions.read_session(str(self.dir), rec._id)["uploads"]
         self.assertEqual(sorted(marks), sorted(f"dest{i}" for i in range(40)))
+
+    def _late_bridge(self, r, rec):
+        from types import SimpleNamespace
+        from smartrow_bridge.bridge import Bridge
+        b = object.__new__(Bridge)
+        b.cfg = SimpleNamespace(status_file=str(Path(self.tmp.name) / "status.json"), session_dir=str(self.dir))
+        b.recorder, b.coach, b.uploader, b._finish_result = rec, r.coach, None, None
+        b.parser = SimpleNamespace(metrics=RowingMetrics(distance_m=6000))
+        b._spawn_thread = lambda fn, *args: fn(*args)  # (no event loop here)
+        return b
+
+    def _ask(self, b, **request):
+        from smartrow_bridge import status
+        status.write(status.request_path(b.cfg.status_file), {"token": "t", **request})
+        b._handle_request()
+        return b._finish_result
+
+    def test_the_row_just_saved_by_done_can_still_be_discarded_from_the_page(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = self._ask(b, action="finish")["session"]
+        saved = b._saved_status()
+        self.assertEqual((saved["session"], saved["how"], saved["drill"]), (session, "done", False))
+        self.assertGreater(saved["left_s"], 0)  # nothing to upload to here: the 5 minutes run from now
+        self.assertEqual(self._ask(b, action="saved_discard", session="2020-01-01T0000")["session"], None)  # another row
+        self.assertTrue((self.dir / f"{session}.json").exists())
+        self.assertEqual(self._ask(b, action="saved_discard", session=session),
+                         {"token": "t", "action": "discard", "session": session, "uploaded": [], "after": True})
+        self.assertTrue((self.dir / sessions.DISCARDED_DIR / f"{session}.json").exists())
+        self.assertIsNone(b._saved_status())
+        self.assertIsNone(b._saved_status())  # and it doesn't come back
+
+    def test_the_row_saved_by_itself_shows_and_can_be_marked_as_drills(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = rec.saved_id()
+        self.assertEqual(b._saved_status()["how"], "auto")  # (the coach hasn't started over: no stroke since)
+        self.assertEqual(self._ask(b, action="saved_drill", session=session),
+                         {"token": "t", "action": "drill", "drill": True, "session": session, "after": True})
+        record = sessions.read_session(str(self.dir), session)
+        self.assertTrue(record["drill"])
+        self.assertEqual(record["intervals"], [])
+        self.assertTrue(b._saved_status()["drill"])
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + 999, wall_now=1_800_000_999.0)
+        self.assertTrue(sessions.read_session(str(self.dir), session)["drill"])  # not written back over
+
+    def test_after_its_five_minutes_the_box_stays_but_offers_nothing(self):
+        from unittest import mock
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = self._ask(b, action="finish")["session"]
+        b._saved_status()
+        later = time.time() + bridge_mod.SAVED_SHOW_S + 5
+        with mock.patch("smartrow_bridge.bridge.time.time", return_value=later):
+            for _ in range(3):  # the same row, still "done", every second
+                saved = b._saved_status()
+                self.assertEqual((saved["session"], saved["how"], saved["left_s"]), (session, "done", 0))
+            self.assertIsNone(self._ask(b, action="saved_discard", session=session)["session"])
+        self.assertTrue((self.dir / f"{session}.json").exists())
+
+    def test_the_pis_buttons_after_done_act_on_the_next_row_not_the_saved_one(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = self._ask(b, action="finish")["session"]
+        self._ask(b, action="drill", on=True)  # B held on the Pi: the row about to start is drills
+        self.assertFalse(sessions.read_session(str(self.dir), session).get("drill"))
+        self.assertTrue(rec.drill_on())
+        r.row(3, 120)  # a few pulls, then X held: nothing saved yet to discard
+        self.assertIsNone(self._ask(b, action="discard")["session"])
+        self.assertTrue((self.dir / f"{session}.json").exists())
+
+    def test_a_row_resumed_after_it_saved_itself_gets_the_box_again(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = rec.saved_id()
+        self.assertIsNotNone(b._saved_status())
+        r.row(5, 120)  # rowing on within 5 minutes: the same row
+        rec.update(RowingMetrics(distance_m=6100), mono_now=r.t, wall_now=1_800_000_300.0)
+        self.assertIsNone(b._saved_status())
+        rec.update(RowingMetrics(distance_m=6100), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_500.0)
+        self.assertEqual(b._saved_status()["session"], session)  # stopped again: the box again
+
+    def test_a_live_drills_mark_follows_the_pi_and_can_be_undone_from_the_box(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        rec.set_drill(True)  # B held on the Pi while rowing
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_200.0)
+        b = self._late_bridge(r, rec)
+        saved = b._saved_status()
+        self.assertTrue(saved["drill"] and saved["undrill"])  # nothing sent yet, coach not started over
+        self._ask(b, action="drill", on=False)  # the box's Not drills (the live request)
+        self.assertFalse(b._saved_status()["drill"])
+
+    def test_y_after_the_window_doesnt_open_it_again(self):
+        from unittest import mock
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        b._saved_status()
+        with mock.patch("smartrow_bridge.bridge.time.time", return_value=time.time() + bridge_mod.SAVED_SHOW_S + 5):
+            self.assertEqual(b._saved_status()["left_s"], 0)
+            self._ask(b, action="finish")  # Y on the Pi
+            self.assertEqual(b._saved_status()["left_s"], 0)
+
+    def test_rowing_again_puts_the_saved_row_behind_you(self):
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        self._ask(b, action="finish")
+        self.assertIsNotNone(b._saved_status())
+        r.row(3, 120)
+        for _ in range(3):
+            self.assertIsNone(b._saved_status())  # and it doesn't come back next second
 
     def test_discard_while_its_upload_is_in_flight_says_where_the_copy_is(self):
         from types import SimpleNamespace

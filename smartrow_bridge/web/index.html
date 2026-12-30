@@ -1093,6 +1093,11 @@ const END_TEXT = {
   undrill: ["Not drills", "drill", "<b>Coach this row again?</b> It's no longer marked as drills, so the coach analyses it.", "Cancel"],
   discard: ["Discard", "discard", "<b>Discard this row?</b> It won't be kept or uploaded (set aside on the Pi for 7 days in case you change your mind).", "Cancel"],
 };
+const SAVED_TEXT = {  // the row just saved (st.saved), after the coach has started over
+  finish: ["Upload now", "done", "<b>Upload this row now?</b> It's sent to intervals.icu and Strava now, instead of in a few minutes.", "Cancel"],
+  saved_drill: ["Drills", "drill", "<b>Mark this row as drills?</b> The coach won't analyse it or use it as your reference, and its uploads are rewritten as drills. This can't be undone here.", "Cancel"],
+  saved_discard: ["Discard", "discard", "<b>Discard this row?</b> It's set aside on the Pi for 7 days. What was already sent stays on intervals.icu and Strava: delete it there.", "Cancel"],
+};
 const UPLOAD_NAMES = { intervals_activity: "intervals.icu", intervals_note: "intervals.icu", strava: "Strava" };
 const UPLOAD_WORD = { sent: ["sent", "ok"], failed: ["failed", "bad"], retrying: ["will try again later", "warn"],
                       waiting: ["waiting", ""], later: ["waiting", ""], rowing: ["waiting", ""] };
@@ -1135,23 +1140,49 @@ function renderEnd(st) {
   } else if (endSent) {
     const fin = endSent.fin;
     const sent = [...new Set((fin.uploaded || []).map((d) => UPLOAD_NAMES[d] || d))];  // as the screen says them
-    if (!fin.session && endSent.action !== "drill") {
+    if (!fin.session && endSent.after) {
+      key = "late"; html = `<div class="q"><b>Not changed</b><span>That row can't be changed from here any more (or rowing started again).</span></div>`;
+      if (now - endSent.at > END_CONFIRM_S) endSent = null;
+    } else if (!fin.session && endSent.action !== "drill") {
       key = "none"; html = `<div class="q"><b>Nothing was saved yet</b><span>Rowing again starts a new session.</span></div>`;
     } else if (endSent.action === "finish") {
       const ups = endUploads(st);
       key = "fin" + ups;
       html = `<div class="q"><b>Row ended</b><br>${ups}<span>Rowing again starts a new session.</span></div>`;
+      if (st.saved && st.saved.session === fin.session && now - endSent.at > END_CONFIRM_S) endSent = null;  // then the saved box
     } else if (endSent.action === "discard") {
       key = "dis";
       html = `<div class="q"><b>Row discarded</b><span>${sent.length ? `Already sent to ${sent.join(" and ")}: delete it there. ` : ""}Set aside on the Pi for 7 days (uploads --restore brings it back). Rowing again starts a new session.</span></div>`;
     } else {
       key = "drl" + fin.drill;
-      html = `<div class="q"><b>${fin.drill ? "Marked as drills" : "Coached again"}</b><span>${fin.drill ? "Not analysed by the coach (an upload already sent stays as it is)." : "No longer marked as drills."}</span></div>`;
+      const said = fin.after ? "Not analysed by the coach; its uploads are rewritten as drills."
+                             : "Not analysed by the coach (an upload already sent stays as it is).";
+      html = `<div class="q"><b>${fin.drill ? "Marked as drills" : "Coached again"}</b><span>${fin.drill ? said : "No longer marked as drills."}</span></div>`;
       if (now - endSent.at > END_CONFIRM_S) endSent = null;  // then the buttons again (Done is still to do)
+    }
+  } else if (fresh && st.saved && !st.rowing) {  // the row just saved: say so, its uploads, and what can still be done
+    const sv = st.saved, ups = endUploads(st), open = sv.left_s == null || sv.left_s > 0;
+    const what = [sv.elapsed_s ? fmtTime(sv.elapsed_s) : "", sv.distance_m ? `${Math.round(sv.distance_m).toLocaleString()} m` : ""].filter(Boolean).join(" · ");
+    const title = sv.uploaded ? "Row saved and uploaded" : sv.failed ? "Row saved · an upload failed" : "Row saved";
+    const how = sv.how === "done" ? "Ended with Done." : "Saved 2 minutes after your last stroke.";
+    const left = !open ? "" : sv.left_s == null ? "" : ` ${sv.drill ? "Discard" : "Drills or Discard"} for ${Math.max(1, Math.ceil(sv.left_s / 60))} more min.`;
+    if (endMode && now < endUntil && (SAVED_TEXT[endMode] || endMode === "drill")) {
+      const [label, cls, text, cancel] = SAVED_TEXT[endMode] || END_TEXT.undrill;
+      key = "sc" + endMode;
+      html = `<div class="q">${text}<span>Tap <b>${label}</b> again to confirm · goes back by itself in ${END_CONFIRM_S} s</span></div>
+        <button class="big ${cls}" data-end="go">${label}</button><button class="big cancel" data-end="cancel">${cancel}</button>`;
+    } else {
+      endMode = null;
+      key = "s" + sv.session + title + ups + left + sv.drill + sv.waiting + open;
+      html = `<div class="q"><b>${title}</b>${what ? ` · ${what}` : ""}${sv.drill ? " · drills" : ""}<br>${ups}<span>${how}${left}${sv.waiting ? " The uploads go by themselves about 7 minutes after your last stroke." : ""} Rowing again starts a new session.</span></div>`
+        + (sv.waiting ? `<button class="big done" data-end="finish">Upload now<small>instead of waiting</small></button>` : "")
+        + (open && !sv.drill ? `<button class="big drill" data-end="saved_drill">Drills<small>not coached</small></button>` : "")
+        + (open && sv.undrill ? `<button class="big drill" data-end="drill">Not drills<small>coach it again</small></button>` : "")
+        + (open ? `<button class="big discard" data-end="saved_discard">Discard<small>set aside on the Pi</small></button>` : "");
     }
   } else if (stopped && (coach.session_strokes || 0) >= END_MIN_STROKES) {
     const drillKind = st.drill ? "undrill" : "drill";
-    if (endMode && now < endUntil) {
+    if (endMode && now < endUntil && END_TEXT[endMode === "drill" ? drillKind : endMode]) {
       const [label, cls, text, cancel] = END_TEXT[endMode === "drill" ? drillKind : endMode];
       key = "c" + endMode + drillKind;
       html = `<div class="q">${text}<span>Tap <b>${label}</b> again to confirm · goes back by itself in ${END_CONFIRM_S} s</span></div>
@@ -1172,14 +1203,17 @@ function renderEnd(st) {
 
 async function endSend(action, st) {
   if (endBusy) return;  // one request at a time
-  const route = action === "drill" ? `/session/drill?on=${st && st.drill ? 0 : 1}` : `/session/${action}`;
+  const saved = action.startsWith("saved_") && st && st.saved ? `?session=${encodeURIComponent(st.saved.session)}` : "";
+  const route = action === "drill" ? `/session/drill?on=${st && st.drill ? 0 : 1}`
+    : saved ? `/session/${action.replace("_", "-")}${saved}` : `/session/${action}`;
   endBusy = true; endMode = null;
   renderEnd(state);
   try {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);  // the Pi off the network
     const r = await fetch(route, { method: "POST", signal: ctl.signal }).finally(() => clearTimeout(timer));
     if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
-    endSent = { token: (await r.json()).token, action, at: Date.now() / 1000, fin: null };
+    endSent = { token: (await r.json()).token, action: action.replace("saved_", ""), after: action.startsWith("saved_"),
+                at: Date.now() / 1000, fin: null };
   } catch (e) {
     endSent = null;
     const msg = e.name === "AbortError" ? "The Pi didn't answer." : String(e.message || e).replace(/[<>&]/g, "");
@@ -3316,6 +3350,26 @@ document.addEventListener("visibilitychange", () => {
 setInterval(() => {
   if (Date.now() - updCheckedAt > 6 * 3600000 && updPolling === null && !isRowing(state)) checkUpdate();
 }, 600000);
+
+// A page left open keeps running the code it was loaded with, even after the Pi is updated (from this
+// page, another one, or by hand). So once a minute, between rows, it asks which version the Pi has
+// installed (the Pi only, nothing from GitHub) and reloads itself when that changed: never while
+// rowing, nor while the end-of-row box is up, nor while an update it started is running.
+let pageCommit = null;
+const RELOAD_CHECK_MS = 60000;
+setInterval(async () => {
+  const busy = () => isRowing(state) || updPolling !== null || endMode || endSent || endBusy;
+  if (busy() || document.visibilityState !== "visible") return;
+  try {
+    const r = await fetch("/update.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const commit = ((await r.json()).installed || {}).commit || null;
+    if (pageCommit === null) { pageCommit = commit; return; }
+    if (commit && commit !== pageCommit && !busy()) location.reload();
+  } catch (e) { /* the Pi restarting: next minute */ }
+}, RELOAD_CHECK_MS);
+fetch("/update.json", { cache: "no-store" }).then((r) => r.ok ? r.json() : null)
+  .then((j) => { if (j && pageCommit === null) pageCommit = (j.installed || {}).commit || null; }).catch(() => {});
 
 // Over plain http (no wake lock): a tiny silent video playing on a loop keeps most phones' screens on
 // (the trick NoSleep.js uses). Browsers only let it start from a tap, so the first tap on the page starts it.

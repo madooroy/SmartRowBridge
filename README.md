@@ -169,8 +169,11 @@ connection, so the only `SmartRow-<number>` you can see is the Pi's copy.
 2. Open the SmartRow app and/or your fitness app. Row.
 3. When you're done (with the coach on), tap **Done** on the [web page](#optional-a-web-page-for-phones-and-tablets) (twice, to
    confirm) or hold **Y** on the [Pi's screen](#optional-a-status-screen-on-the-pi), and the row is saved and
-   [uploaded](#optional-uploads-to-intervalsicu-and-strava) straight away. Or just stop: it is saved about
-   seven minutes after the last stroke.
+   [uploaded](#optional-uploads-to-intervalsicu-and-strava) straight away. Or just stop: it is saved 2 minutes
+   after the last stroke and uploaded about seven minutes after it. Either way the page then says the row
+   is saved, with its uploads, and still offers **Drills** and **Discard** for that row for 5 minutes
+   after its uploads went (Drills rewrites them as drills; Discard leaves them where they are). A page
+   left open reloads itself between rows when the Pi is updated.
 4. Shut the Pi down before cutting power (`sudo shutdown -h now`, wait for the green LED to go dark).
    To do that with one tap on an iPhone, see [switching the Pi off from an iPhone](#optional-switch-the-pi-off-from-an-iphone).
 

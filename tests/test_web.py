@@ -62,6 +62,18 @@ class WebTest(unittest.TestCase):
             if action == "drill":
                 self.assertEqual(req["on"], route.endswith("drill"))
 
+    def test_the_saved_rows_requests_name_the_row(self):
+        status.write(self.path, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
+                                             RowingMetrics(), rowing=False))
+        for route, action in (("/session/saved-drill", "saved_drill"), ("/session/saved-discard", "saved_discard")):
+            code, _ = self.post(route + "?session=2026-12-29T2001")
+            self.assertEqual(code, 202, route)
+            req = status.take_file(self.request_file)
+            self.assertEqual((req["action"], req["session"]), (action, "2026-12-29T2001"))
+            for bad in ("", "?session=../etc", "?session=2026-12-29T2001;x"):
+                self.assertEqual(self.post(route + bad)[0], 400, route + bad)
+            self.assertIsNone(status.take_file(self.request_file))
+
     def test_end_row_refused_from_elsewhere_or_while_rowing(self):
         status.write(self.path, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
                                              RowingMetrics(power_w=120, stroke_rate_spm=20), rowing=True))
