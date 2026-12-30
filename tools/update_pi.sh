@@ -70,6 +70,13 @@ if rowing; then
 fi
 
 OLD=$(git_ rev-parse HEAD) || { say failed download "Can't read the repository at $REPO."; exit 1; }
+# The version installed is the one install.sh recorded, which can be behind the clone's HEAD (after a
+# plain `git pull` in the clone): then that's the version to update from, and to go back to.
+INSTALLED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit") or "")' \
+    /opt/smartrow-bridge/VERSION.json 2>/dev/null || true)
+if [[ -n "$INSTALLED" && "$INSTALLED" != "$OLD" ]] && git_ merge-base --is-ancestor "$INSTALLED" "$OLD" 2>/dev/null; then
+    OLD=$INSTALLED
+fi
 say running download "Downloading the new version…"
 if ! git_ pull --ff-only >> "$LOG" 2>&1; then
     say failed download "Couldn't download the update (no internet, or local changes in $REPO). Nothing was changed."

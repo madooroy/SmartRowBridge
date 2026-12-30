@@ -132,6 +132,14 @@ class InstallRequestTest(unittest.TestCase):
 
 
 class UpdaterScriptTest(unittest.TestCase):
+    def test_script_updates_from_the_installed_version(self):
+        # a plain `git pull` in the clone moves HEAD past what install.sh installed: the script must
+        # still install (and roll back to) the recorded version, not say "Already up to date"
+        script = (ROOT / "tools" / "update_pi.sh").read_text()
+        self.assertIn("/opt/smartrow-bridge/VERSION.json", script)
+        self.assertIn("merge-base --is-ancestor \"$INSTALLED\" \"$OLD\"", script)
+        self.assertLess(script.index("OLD=$INSTALLED"), script.index('if [[ "$NEW" == "$OLD" ]]'))
+
     def test_script_and_units(self):
         script = (ROOT / "tools" / "update_pi.sh").read_text()
         self.assertIn("pull --ff-only", script)
