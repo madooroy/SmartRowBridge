@@ -313,6 +313,12 @@ class Uploader:
 
     async def _send(self, dest: str, record: dict) -> None:
         key = (dest, record["id"])
+        if not (Path(self.settings.session_dir) / f"{record['id']}.json").exists():
+            # Discarded since pending() read it (Discard runs on this event loop too, so from here on a
+            # discard sees it as in flight and says so).
+            log.info("Upload: %s for session %s skipped: discarded", LABELS[dest], record["id"])
+            self._next_check = 0.0
+            return
         self._sending, self._sending_session = dest, record["id"]
         try:
             result = await asyncio.to_thread(self.dests.send, dest, record)

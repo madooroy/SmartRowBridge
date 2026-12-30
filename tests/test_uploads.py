@@ -239,6 +239,18 @@ class UploadsTest(unittest.TestCase):
         self.assertEqual(json.loads(notes[0][3])["uid"], f"smartrowbridge-{record['id']}")
         self.assertEqual(self.fake.posts("/api/v1/athlete/0/activities"), [])
 
+    def test_a_row_discarded_after_it_was_queued_is_not_sent(self):
+        self.set_up_intervals("note", when=time.time() - 86400)
+        record = self.saved(minutes_ago=1)
+        up = uploads.Uploader(self.settings)
+        work = up.pending()
+        self.assertTrue(work)
+        sessions.discard_files(str(self.dir), record["id"])  # Discard, between taking stock and sending
+        with self.assertLogs("smartrow_bridge.uploads", "INFO") as logs:
+            asyncio.run(up._send(*work[0]))
+        self.assertIn("skipped: discarded", "\n".join(logs.output))
+        self.assertEqual(self.fake.posts("/api/v1/athlete/0/events?upsertOnUid=true"), [])
+
     # ------------------------------------------------------------ Strava
 
     def test_strava_refresh_upload_and_poll(self):

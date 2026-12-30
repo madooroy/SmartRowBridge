@@ -462,6 +462,25 @@ class RecorderTest(unittest.TestCase):
             self._ask(b, action="finish")  # Y on the Pi
             self.assertEqual(b._saved_status()["left_s"], 0)
 
+    def test_uploads_stuck_still_close_the_window_in_the_end(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        r = saturday()
+        rec = self.recorder(r)
+        rec.update(RowingMetrics(distance_m=6000), mono_now=r.t + sessions.END_AFTER_S + 1, wall_now=1_800_000_000.0)
+        b = self._late_bridge(r, rec)
+        session = rec.saved_id()
+        b.uploader = SimpleNamespace(snapshot=lambda: {"configured": ["Strava"],
+                                                        "latest": {"id": session, "dests": {"Strava": "retrying"}}},
+                                     sending_session=lambda: (None, None), check_now=lambda t: None)
+        self.assertIsNone(b._saved_status()["left_s"])  # waiting: open, no countdown
+        t0 = time.time()
+        with mock.patch("smartrow_bridge.bridge.time.time", return_value=t0 + bridge_mod.SAVED_MAX_S - bridge_mod.SAVED_SHOW_S + 1):
+            self.assertEqual(b._saved_status()["left_s"], bridge_mod.SAVED_SHOW_S)  # the last 5 minutes
+        with mock.patch("smartrow_bridge.bridge.time.time", return_value=t0 + bridge_mod.SAVED_MAX_S + 60):
+            self.assertEqual(b._saved_status()["left_s"], 0)
+            self.assertIsNone(self._ask(b, action="saved_discard", session=session)["session"])
+
     def test_rowing_again_puts_the_saved_row_behind_you(self):
         r = saturday()
         rec = self.recorder(r)

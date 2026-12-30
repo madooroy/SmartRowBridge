@@ -20,6 +20,7 @@ if TYPE_CHECKING:  # imported for real in run(), in the background (see _load_pe
 log = logging.getLogger(__name__)
 
 SAVED_SHOW_S = 300.0  # after a row is saved and uploaded, the page offers Drills and Discard this long
+SAVED_MAX_S = 1800.0  # ... and never longer than this after it was saved (uploads stuck: offline)
 READ_AHEAD_CHECK_S = 30.0  # between rows, how often the saved sessions are checked for changes
 
 
@@ -348,6 +349,8 @@ class Bridge:
                 saved["uploaded_at"] = time.time()
             elif not snap.get("configured") or (not states and time.time() - saved["noted_at"] > 30):
                 saved["uploaded_at"] = time.time()  # nothing to upload to (or not this row)
+            elif time.time() - saved["noted_at"] > SAVED_MAX_S - SAVED_SHOW_S:
+                saved["uploaded_at"] = time.time()  # uploads still waiting (offline?): the last 5 minutes
         return saved
 
     def _saved_status(self) -> dict | None:
