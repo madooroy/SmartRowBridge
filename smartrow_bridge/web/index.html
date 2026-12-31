@@ -172,6 +172,34 @@
   #layout.reviewing aside { display: none !important; }
   #updBtn { color: var(--green); border-color: var(--green); }
   #update h2 { margin: 0; font-size: calc(var(--label) * 1.6); }
+  /* Set up (web/setup.py): PIN pad, checklist, connections */
+  #setup { overflow-y: auto; text-align: left; }
+  #setup h2 { margin: 0; font-size: calc(var(--label) * 1.6); }
+  #setup .dimline, #setup .note { color: var(--dim); font-size: var(--label); line-height: 1.45; }
+  #setup .tile { max-width: 640px; }
+  #suMain, #suList, #suPinView { display: flex; flex-direction: column; gap: var(--pad); }
+  #setup .note, #setup .dimline { text-align: left; }
+  #setup .grid .label { margin: 0; }
+  #setup button:disabled { opacity: .45; }
+  #setup .ck { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid #2a2a2a;
+    font-size: calc(var(--label) * 1.15); }
+  #setup .ck:first-of-type { border-top: none; }
+  #setup .ck .ic { width: 1.3em; text-align: center; font-weight: 700; flex: none; }
+  #setup .ck .r { margin-left: auto; text-align: right; color: var(--dim); font-size: var(--label); }
+  #setup .ok { color: var(--green); } #setup .warn { color: var(--amber); } #setup .off { color: var(--dim); }
+  #setup .bad { color: var(--red); }
+  #setup input { font: inherit; background: #000; color: var(--fg); border: 1px solid var(--faint);
+    border-radius: 8px; padding: 8px; width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
+  #setup .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  #setup .go { background: var(--green); color: #000; border: none; font-weight: 700; }
+  #setup .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #setup .grid .v { font-size: calc(var(--label) * 1.5); font-weight: 600; }
+  #setup .msg { margin-top: 6px; font-size: var(--label); }
+  #suPad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 360px; }
+  #suPad button { font-size: 26px; padding: 14px 0; }
+  #suDots { display: flex; gap: 10px; margin: 16px 0; }
+  #suDots span { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--dim); }
+  #suDots span.f { background: var(--fg); border-color: var(--fg); }
   #update .dimline { color: var(--dim); font-size: var(--label); line-height: 1.45; }
   #update ul { margin: 6px 0 0 1.2em; padding: 0; line-height: 1.5; font-size: calc(var(--label) * 1.1); }
   #updInstall { font-size: calc(var(--label) * 1.25); padding: .6em 1em; background: #1d3a24; border-color: var(--green); }
@@ -284,6 +312,7 @@
   <span id="awake" hidden title="This page is keeping the screen on">screen stays on</span>
   <button id="close" hidden>Close</button>
   <button id="updBtn" hidden title="A newer version of the bridge is on GitHub">● Update</button>
+  <button id="setupBtn" hidden title="What's working, and connecting intervals.icu and Strava">Set up</button>
   <button id="sessBtn" hidden title="Saved summaries of your sessions">Sessions</button>
   <button id="classesBtn" hidden title="Peloton row classes, ranked by their class plans">Classes</button>
   <button id="full" hidden title="Hide the browser's address bar (swipe from the top edge, or tap again, to leave)">Full screen</button>
@@ -459,6 +488,30 @@
         Intensity: each minute of the class plan weighted by its level (Easy 0.55, Moderate 0.78,
         Challenging 1.0, Max 1.3; Recovery and untargeted 0.45), root-mean-square over the class, like cycling's
         intensity factor. Load: intensity² × hours × 100. From Peloton's own class plans, not members' votes.</div>
+    </section>
+    <section id="setup">
+      <div class="sessbar"><button id="suBack">‹ Live</button></div>
+      <h2>Set up</h2>
+      <div id="suPinView" hidden>
+        <div class="dimline" id="suPinText"></div>
+        <div id="suDots"></div>
+        <div id="suPad"></div>
+        <div class="btns"><button id="suCancel" hidden>Cancel</button></div>
+        <div class="msg" id="suPinMsg"></div>
+        <div class="note">Once per device; it stays signed in for six months. Rowing, the live page and the apps never
+          ask for it: only Set up. Forgot it: <code>sudo bash tools/reset_pin.sh</code> on the Pi.</div>
+      </div>
+      <div id="suMain" hidden>
+        <div class="dimline">What's working, and what's left. Ticks update by themselves.</div>
+        <div id="suList"></div>
+        <div class="tile"><div class="label">INTERVALS.ICU</div><div id="suIntervals"></div></div>
+        <div class="tile"><div class="label">STRAVA</div><div id="suStrava"></div></div>
+        <div class="tile"><div class="label">FTP AND BANDS</div><div id="suFtp"></div></div>
+        <div class="tile"><div class="label">THE PI</div><div class="grid" id="suPi"></div></div>
+        <div class="tile"><div class="label">THIS PAGE'S PIN</div>
+          <div class="btns"><button id="suChange">Change PIN</button><button id="suSignOut">Sign out here</button></div>
+          <div class="msg" id="suPinNote"></div></div>
+      </div>
     </section>
     <section id="update">
       <div class="sessbar"><button id="uBack">‹ Live</button></div>
@@ -3313,6 +3366,7 @@ function updateButton(st) {
   const running = upd && upd.progress && upd.progress.state === "running";
   const available = upd && upd.newer && upd.newer.available;
   $("updBtn").hidden = !(available || running) || isRowing(st);
+  $("setupBtn").hidden = isRowing(st);
   if ($("update").classList.contains("on")) renderUpdate(st);
 }
 
@@ -3367,6 +3421,230 @@ async function pollUpdate() {
     if (p.state === "done" && p.to) setTimeout(() => location.reload(), 3000);
   }
 }
+
+// ------------------------------------------------------------------ Set up (web/setup.py)
+// The PIN once per device (a cookie), then the checklist and the connections. Keys go to the Pi's root
+// helper and never come back: the page only ever learns "connected" and a name.
+// suMode: "signin" (enter the PIN), "choose" (first visit: the PIN twice), "old" then "new" (Change PIN).
+let suPin = "", suMode = "signin", suFirst = "", suOld = "", suPoll = null, suBusy = false;
+let suShown = { intervals: null, strava: null, helper: null };
+let suStravaUrl = (() => { try { return sessionStorage.getItem("suStravaUrl") || ""; } catch (e) { return ""; } })();
+const suKeepUrl = (url) => { suStravaUrl = url; try { url ? sessionStorage.setItem("suStravaUrl", url) : sessionStorage.removeItem("suStravaUrl"); } catch (e) { /* private mode */ } };
+const suMsg = (id, text, cls = "") => { const el = $(id); if (!el) return; el.className = `msg ${cls}`; el.textContent = text || ""; };
+async function suFetch(url, body) {
+  const opts = body === undefined ? { cache: "no-store" }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  try {
+    const r = await fetch(url, opts);
+    let data = {};
+    try { data = await r.json(); } catch (e) { data = { message: r.ok ? "" : `HTTP ${r.status}` }; }
+    return { ...data, status: r.status };
+  } catch (e) { return { status: 0, message: "Can't reach the Pi" }; }
+}
+function suPinPad(mode, text) {
+  suMode = mode;
+  $("suMain").hidden = true; $("suPinView").hidden = false;
+  $("suPinText").textContent = text;
+  suPin = "";
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Back", "0", "OK"];
+  $("suPad").innerHTML = keys.map((k) => `<button data-k="${k}" class="${k === "OK" ? "go" : ""}"${k.length > 1 ? ' style="font-size:15px"' : ""}>${k}</button>`).join("");
+  $("suCancel").hidden = !(mode === "old" || mode === "new");
+  suDots();
+}
+function suDots() {
+  const n = Math.max(6, suPin.length);
+  $("suDots").innerHTML = Array.from({ length: n }, (_, i) => `<span class="${i < suPin.length ? "f" : ""}"></span>`).join("");
+}
+$("suPad").addEventListener("click", async (e) => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (!k) return;
+  if (k === "Back") { suPin = suPin.slice(0, -1); suDots(); return; }
+  if (k !== "OK") { if (suPin.length < 12) suPin += k; suDots(); return; }
+  if (suPin.length < 6) return suMsg("suPinMsg", "6 to 12 digits.", "warn");
+  const pin = suPin;
+  suPin = ""; suDots(); suMsg("suPinMsg", "");
+  if (suMode === "old") { suOld = pin; suFirst = ""; return suPinPad("new", "Choose the new PIN (6 to 12 digits). Other devices sign in again."); }
+  if ((suMode === "choose" || suMode === "new") && !suFirst) {
+    suFirst = pin; return suPinPad(suMode, "Type the same PIN again.");
+  }
+  if ((suMode === "choose" || suMode === "new") && pin !== suFirst) {
+    suFirst = ""; suPinPad(suMode, "They didn't match. Choose a PIN (6 to 12 digits)."); return;
+  }
+  const r = suMode === "new" ? await suFetch("/setup/pin/change", { old: suOld, pin })
+    : await suFetch("/setup/pin", { pin, new: suMode === "choose" });
+  const mode = suMode;
+  suFirst = ""; suOld = "";
+  if (!r.ok) {
+    if (mode === "new") { await suOpen(); return suMsg("suPinNote", r.message || "Not changed", "bad"); }
+    if (r.status === 0) return suMsg("suPinMsg", r.message, "bad");
+    await suOpen();  // the PIN may have been set meanwhile (another device, or reset): ask the right way
+    return suMsg("suPinMsg", r.message || "Not accepted", "bad");
+  }
+  await suOpen();
+  if (mode === "new") suMsg("suPinNote", r.message, "ok");
+});
+$("suCancel").addEventListener("click", () => { suFirst = ""; suOld = ""; suOpen(); });
+async function suOpen() {
+  suFirst = ""; suOld = "";
+  const st = await suFetch("/setup/state.json");
+  if (st.status !== 200) {
+    clearInterval(suPoll); suPoll = null;
+    $("suMain").hidden = true; $("suPinView").hidden = true;
+    $("suPinView").hidden = false; $("suPad").innerHTML = ""; $("suDots").innerHTML = ""; $("suCancel").hidden = true;
+    $("suPinText").textContent = "Can't reach the Pi's page right now.";
+    return;
+  }
+  if (!st.signed_in) {
+    clearInterval(suPoll); suPoll = null;
+    if (!st.pin_set) suPinPad("choose", "First time here: choose a PIN for Set up (6 to 12 digits).");
+    else suPinPad("signin", "Enter the PIN to change settings on this device.");
+    if (st.wait_s) suMsg("suPinMsg", `Too many wrong PINs: wait ${st.wait_s} s.`, "warn");
+    return;
+  }
+  $("suPinView").hidden = true; $("suMain").hidden = false;
+  await suRefresh();
+  if (!suPoll) suPoll = setInterval(() => { if ($("setup").classList.contains("on")) suRefresh(); else { clearInterval(suPoll); suPoll = null; } }, 5000);
+}
+const suRow = (state, name, right) => {  // name and right: already escaped
+  const [ic, cls] = state === true ? ["✓", "ok"] : state === false ? ["!", "warn"] : ["○", "off"];
+  return `<div class="ck"><span class="ic ${cls}">${ic}</span>${name}<span class="r">${right}</span></div>`;
+};
+function suTiles(u, helper) {
+  // Each connection's tile is drawn again only when it changes, so typing, the Strava step and the
+  // messages survive the 5-second refresh.
+  const iOn = !!u.intervals, sOn = !!u.strava;
+  const lock = helper ? "" : " disabled";
+  if (suShown.intervals !== iOn || suShown.helper !== helper) {
+    $("suIntervals").innerHTML = iOn
+      ? `${suRow(true, "Connected", "")}<div class="btns"><button data-a="intervals_test"${lock}>Test</button><button data-a="intervals_remove"${lock}>Remove</button></div>
+         <div class="note">The key is kept on the Pi, readable by the bridge only, and never shown again.</div><div class="msg" id="suIMsg"></div>`
+      : `<div class="note">Your API key: intervals.icu, Settings, Developer settings. Rows go there about 7 minutes after you finish, and the coach takes your rowing FTP from there.</div>
+         <input id="suKey" type="password" autocomplete="off" placeholder="API key">
+         <div class="btns"><button class="go" data-a="intervals_set"${lock}>Connect</button></div><div class="msg" id="suIMsg"></div>`;
+  }
+  if (suShown.strava !== sOn || suShown.helper !== helper) {
+    if (sOn) suKeepUrl("");
+    $("suStrava").innerHTML = sOn
+      ? `${suRow(true, "Connected", "")}<div class="btns"><button data-a="strava_test"${lock}>Test</button><button data-a="strava_remove"${lock}>Remove</button></div><div class="msg" id="suSMsg"></div>`
+      : `<div class="note">Needs your own Strava API app (strava.com/settings/api; Authorization Callback Domain: localhost).</div>
+         <input id="suCid" inputmode="numeric" autocomplete="off" placeholder="Client ID">
+         <input id="suSecret" type="password" autocomplete="off" placeholder="Client Secret">
+         <div class="btns"><button class="go" data-a="strava_start"${lock}>Next</button></div>
+         <div id="suStravaBack" ${suStravaUrl ? "" : "hidden"}>
+           <div class="btns"><a id="suStravaLink" class="go" style="padding:8px 12px;border-radius:10px;text-decoration:none;font-weight:700" target="_blank" rel="noopener"${suStravaUrl ? ` href="${esc(suStravaUrl)}"` : ""}>Sign in with Strava</a></div>
+           <div class="note">Tick both boxes and press Authorize. The browser then lands on a page that won't load ("localhost"): that's expected. Copy its whole address and paste it here.</div>
+           <input id="suBackUrl" autocomplete="off" placeholder="http://localhost/exchange_token?state=…&code=…">
+           <div class="btns"><button class="go" data-a="strava_finish"${lock}>Finish</button></div></div>
+         <div class="msg" id="suSMsg"></div>`;
+  }
+  suShown = { intervals: iOn, strava: sOn, helper };
+}
+async function suRefresh() {
+  const d = await suFetch("/setup.json");
+  if (d.status === 401) return suOpen();
+  if (d.status !== 200) return;
+  const b = d.bridge || {}, u = d.setup || {}, hr = b.heart_rate;
+  const tiles = [];
+  tiles.push(["THE BRIDGE", [
+    suRow(b.running ? (b.stage === "connected" ? true : false) : false, "SmartRow pulley",
+      !b.running ? "bridge not running" : b.stage === "connected" ? esc(b.pulley || "found") : esc(b.stage || "searching")),
+    suRow(b.running ? (b.fitness_app ? true : null) : null, `Peloton or another app (${esc(b.fitness_name || "PiRower")})`,
+      b.fitness_app ? "connected" : "not connected now"),
+    suRow(b.running ? (b.smartrow_app ? true : null) : null, "SmartRow app", b.smartrow_app ? "connected" : "not connected now"),
+    suRow(hr ? (hr.connected ? true : false) : null, "Heart rate strap",
+      hr ? (hr.connected ? esc(hr.name || "connected") : "not seen · put it on") : "off (SRB_HEART_RATE)"),
+  ]]);
+  tiles.push(["UPLOADS AND COACH", [
+    suRow(u.coach ? true : null, "Coach", u.coach ? "on" : b.running ? "off (SRB_COACH=1)" : "–"),
+    suRow(u.intervals ? true : null, "intervals.icu", u.intervals ? "connected" : "not connected · below"),
+    suRow(u.strava ? true : null, "Strava", u.strava ? "connected" : "not connected · below"),
+    suRow(u.ftp ? true : null, "FTP", u.ftp ? `${u.ftp} W · ${esc(u.ftp_from || "")}` : "none yet: efforts by your Easy power"),
+  ]]);
+  const seat = u.seat;
+  tiles.push(["OPTIONAL", [
+    suRow(seat ? (seat.cm != null ? true : false) : null, "Seat sensor",
+      seat ? (seat.cm != null ? `reading ${seat.cm} cm` : seat.connected ? "connected, no reading now" : "not found") : "off (SRB_SEAT_SENSOR)"),
+    suRow(d.display.installed ? (d.display.running ? true : false) : null, "Pi screen",
+      d.display.installed ? (d.display.running ? "running" : "installed, not running") : "not installed (tools/setup_display.sh)"),
+    suRow(d.peloton_classes ? true : null, "Peloton classes", d.peloton_classes ? "on the Classes page" : "not set up (README: Peloton row classes)"),
+  ]]);
+  $("suList").innerHTML = tiles.map(([label, rows]) => `<div class="tile"><div class="label">${label}</div>${rows.join("")}</div>`).join("") +
+    (d.setup_helper ? "" : `<div class="tile warn">Connecting from this page needs the newer service files: update the Pi (Update, or sudo bash install.sh).</div>`);
+  suTiles(u, !!d.setup_helper);
+  const pct = u.bands_pct || [44, 72, 88, 116];
+  const cols = ["#888", C.blue, C.green, C.amber, C.red], widths = [pct[0], pct[1] - pct[0], pct[2] - pct[1], pct[3] - pct[2], 24];
+  $("suFtp").innerHTML = (u.ftp ? suRow(true, "FTP", `${u.ftp} W · from ${esc(u.ftp_from || "")}`) : suRow(null, "FTP", "none yet")) +
+    `<div style="display:flex;gap:3px;margin:8px 0 4px">${widths.map((w, i) => `<div style="flex:${w};height:10px;border-radius:3px;background:${cols[i]}"></div>`).join("")}</div>` +
+    `<div class="note">${u.peloton_bands === false ? "Your own band edges (SRB_COACH_BANDS)" : "Peloton's bands"}: ${pct.join(" · ")} % of FTP` +
+    (u.ftp ? ` (${pct.map((x) => Math.round(u.ftp * x / 100)).join(" · ")} W)` : "") +
+    `. The FTP comes from intervals.icu (Settings, Rowing) or SRB_COACH_FTP; other edges: SRB_COACH_BANDS (README, Settings).</div>`;
+  const pi = d.pi || {}, last = d.last_upload;
+  const up = pi.up_s == null ? "–" : pi.up_s >= 86400 ? `${Math.floor(pi.up_s / 86400)} days` : `${Math.floor(pi.up_s / 3600)} h`;
+  const cell = (k, v, cls = "") => `<div><div class="label">${k}</div><div class="v ${cls}">${v}</div></div>`;
+  $("suPi").innerHTML = [
+    cell("TEMPERATURE", pi.temp_c == null ? "–" : `${pi.temp_c} °C`, pi.temp_c >= 75 ? "bad" : pi.temp_c >= 65 ? "warn" : ""),
+    cell("WI-FI", pi.wifi ? esc(pi.wifi.level) : "–", pi.wifi ? { good: "ok", fair: "warn", weak: "bad" }[pi.wifi.level] || "" : ""),
+    cell("SD CARD", pi.disk_free_pct == null ? "–" : `${pi.disk_free_pct}% free`, pi.disk_free_pct != null && pi.disk_free_pct < 10 ? "bad" : ""),
+    cell("LAST UPLOAD", last ? new Date(last.at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "–"),
+    cell("VERSION", d.version ? esc(String(d.version).slice(0, 7)) : "–"),
+    cell("UP", up),
+  ].join("");
+}
+function suLock(on) {
+  suBusy = on;
+  for (const el of $("setup").querySelectorAll("button[data-a]")) el.disabled = on || suShown.helper === false;
+}
+async function suAction(action, fields, msgId) {
+  suLock(true);
+  suMsg(msgId, "Working…");
+  try {
+    const r = await suFetch("/setup/action", { action, ...fields });
+    if (r.status === 401) return suOpen();
+    if (r.status !== 202) return suMsg(msgId, r.message || "Not accepted", "bad");
+    for (let i = 0; i < 150; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      const a = await suFetch(`/setup/result.json?id=${r.id}`);
+      if (a.status === 401) return suOpen();
+      if (a.waiting || a.status !== 200) continue;
+      if (action === "strava_start" && a.ok && typeof a.url === "string" && a.url.startsWith("https://www.strava.com/")) {
+        suKeepUrl(a.url);
+        $("suStravaBack").hidden = false;
+        $("suStravaLink").href = a.url;  // a link to tap: a window opened later than the tap is blocked on iPhones
+      }
+      if (a.ok && action !== "strava_start") { suLock(false); await suRefresh(); }
+      return suMsg(msgId, a.message, a.ok ? "ok" : "bad");
+    }
+    suMsg(msgId, "No answer from the Pi's Set up helper: update the Pi (sudo bash install.sh).", "bad");
+  } finally { suLock(false); }
+}
+$("setup").addEventListener("click", (e) => {
+  const a = e.target.dataset && e.target.dataset.a;
+  if (!a || suBusy) return;
+  const val = (id) => ($(id) ? $(id).value.trim() : "");
+  if (a === "intervals_remove" || a === "strava_remove") {
+    if (e.target.dataset.sure !== "1") {
+      const btn = e.target;
+      btn.dataset.sure = "1"; btn.textContent = "Tap again to remove";
+      setTimeout(() => { btn.dataset.sure = ""; btn.textContent = "Remove"; }, 5000);  // a stray tap later removes nothing
+      return;
+    }
+  }
+  const msgId = a.startsWith("strava") ? "suSMsg" : "suIMsg";
+  if (a === "intervals_set") { if (!val("suKey")) return suMsg(msgId, "Paste the key first.", "warn"); suAction(a, { key: val("suKey") }, msgId); }
+  else if (a === "strava_start") { if (!val("suCid") || !val("suSecret")) return suMsg(msgId, "Both are needed.", "warn");
+    suAction(a, { client_id: val("suCid"), client_secret: val("suSecret") }, msgId); }
+  else if (a === "strava_finish") { if (!val("suBackUrl")) return suMsg(msgId, "Paste the address first.", "warn"); suAction(a, { url: val("suBackUrl") }, msgId); }
+  else suAction(a, {}, msgId);
+});
+$("setupBtn").addEventListener("click", () => {
+  reviewing = true;
+  $("layout").classList.add("reviewing");
+  show("setup");
+  suOpen();
+});
+$("suBack").addEventListener("click", () => { clearInterval(suPoll); suPoll = null; suFirst = ""; suOld = ""; closeSessionView(); });
+$("suChange").addEventListener("click", () => { suFirst = ""; suOld = ""; suPinPad("old", "Enter the current PIN."); });
+$("suSignOut").addEventListener("click", async () => { await suFetch("/setup/signout", {}); suOpen(); });
 
 $("updBtn").addEventListener("click", () => {
   reviewing = true;

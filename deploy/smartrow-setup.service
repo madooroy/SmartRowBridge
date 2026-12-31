@@ -1,0 +1,18 @@
+# Set up from the web page (smartrow_bridge/setup_apply.py): takes one request, deletes it, saves or
+# removes the intervals.icu key or the Strava sign-in in /etc/smartrow-bridge (root only), answers in
+# setup-result.json. Root, as those files are; it starts only when the page leaves a request.
+[Unit]
+Description=SmartRow bridge Set up (asked for from the web page)
+After=network-online.target
+# Quick answers (Test, Remove) can come several a minute: no start limit to trip.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/smartrow-bridge
+WorkingDirectory=/opt/smartrow-bridge
+ExecStart=/opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.setup_apply
+TimeoutStartSec=150
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

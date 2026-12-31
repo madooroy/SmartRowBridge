@@ -738,6 +738,9 @@ itself, so the SmartRow app's own Strava link is no longer needed:
   To rewrite activities already uploaded (after a coach update):
   `sudo /opt/smartrow-bridge/venv/bin/python -m smartrow_bridge.uploads --update SESSION`.
 
+With the [web page](#optional-a-web-page-for-phones-and-tablets) set up, both connect from its **Set up**
+(no SSH). Or on the Pi:
+
 ```bash
 sudo bash ~/smartrow-bridge/tools/setup_intervals.sh     # your intervals.icu API key (Settings, Developer settings)
 sudo bash ~/smartrow-bridge/tools/setup_strava.sh        # your Strava app's Client ID and Secret, then authorize once
@@ -924,13 +927,43 @@ reach, which a Pi on a home network is not, so the home-screen icon still opens 
 top edge or tap *Exit full screen* to leave. Chrome doesn't keep it between visits, so it's one tap each
 time.
 
+**Set up** (at the top, between rows) shows what's working and connects intervals.icu and Strava from the
+page, so no SSH is needed for those:
+
+- **A PIN first.** The first visit to Set up chooses one (6 to 12 digits, typed twice). Each device enters it
+  once and stays signed in for six months after it last used Set up. Rowing, the live page and the apps
+  never ask for it. After 5 wrong PINs there's a wait that doubles each time, up to 15 minutes, for every
+  device. Forgot it: `sudo bash ~/smartrow-bridge/tools/reset_pin.sh` on the Pi. **Change PIN** signs out
+  every other device.
+- **The checklist:** the pulley, Peloton (or another app on PiRower), the SmartRow app, heart rate, the
+  coach, intervals.icu, Strava, the FTP, the seat sensor, the Pi's screen and Peloton classes, each with a
+  tick, a "!" or an empty circle and a word on what's missing; and the Pi: temperature, Wi-Fi, SD card,
+  last upload, version, time since start.
+- **intervals.icu:** paste the API key (intervals.icu, Settings, Developer settings) and tap Connect. It is
+  checked with intervals.icu first and saved only if it works; the bridge then restarts to read your
+  rowing FTP, unless a row is under way.
+- **Strava:** your own Strava API app's Client ID and Secret (as for `tools/setup_strava.sh`), Sign in with
+  Strava, tick both boxes and Authorize, then paste the address the browser lands on (a "localhost" page
+  that won't load: that's expected). Then turn off the SmartRow app's own Strava link.
+- **FTP and bands:** shown, with Peloton's band edges in watts; set them as before (intervals.icu, or
+  `SRB_COACH_FTP` / `SRB_COACH_BANDS`).
+
+Keys and secrets don't stay with the page: it hands each request to a small root helper
+(`smartrow-setup.path` starts `smartrow_bridge.setup_apply`) in a file only the page's service and root can
+read, which the helper deletes as it reads it. The keys stay where the SSH scripts put them,
+`/etc/smartrow-bridge/` (root only), and the page only ever gets back "connected" and a name. The scripts
+still work the same. Two things to know: the page is plain `http://` on your home network, so the PIN and a key cross your
+Wi-Fi unencrypted as you type them (as with any device's local set-up page); and until a PIN is chosen,
+anyone on your Wi-Fi who opens Set up first chooses it, so choose yours right after installing
+(`reset_pin.sh` starts again).
+
 **Float** (shown where the browser supports it) puts a compact version in a floating Picture-in-Picture window,
 which stays on top of other apps, Peloton included. Whether it keeps updating while another app is in front
 depends on the browser; try it before relying on it.
 
 Like the screen, the page is a separate service that reads the bridge's status file. Its only actions are
-its buttons (Done, Drills, Discard, Update), which it passes on as requests (to the bridge, or to the updater), and only from the
-Pi's own addresses (`SRB_WEB_HOSTS` adds others). It serves only on your local network and needs nothing beyond the Python already installed. To remove it:
+its buttons (Done, Drills, Discard, Update, and Set up's, behind the PIN), which it passes on as requests (to
+the bridge, the updater or the Set up helper), and only from the Pi's own addresses (`SRB_WEB_HOSTS` adds others). It serves only on your local network and needs nothing beyond the Python already installed. To remove it:
 `sudo bash ~/smartrow-bridge/tools/setup_web.sh --undo`.
 
 ## Optional: Peloton row classes, ranked by their class plans

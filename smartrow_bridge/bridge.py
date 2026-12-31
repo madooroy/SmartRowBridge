@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 SAVED_SHOW_S = 300.0  # after a row is saved and uploaded, the page offers Drills and Discard this long
 SAVED_MAX_S = 1800.0  # ... and never longer than this after it was saved (uploads stuck: offline)
+SETUP_CHECK_S = 10.0  # how often the Set up checklist looks whether an intervals.icu key or Strava sign-in is saved
 READ_AHEAD_CHECK_S = 30.0  # between rows, how often the saved sessions are checked for changes
 
 
@@ -298,7 +299,33 @@ class Bridge:
             finish=self._finish_result,
             drill=self.recorder.drill_on() if self.recorder else False,
             saved=self._saved_status(),
+            setup=self._setup_status(),
         )
+
+    def _setup_status(self) -> dict:
+        """What the web page's Set up checklist shows: what is on and working. Whether a key is saved
+        is looked at every SETUP_CHECK_S (the file, never its contents leave the bridge)."""
+        now = time.monotonic()
+        cache = getattr(self, "_setup_cache", None)
+        if cache is None or now - cache[0] > SETUP_CHECK_S:
+            from . import intervals, strava
+            try:
+                files = {"intervals": bool(intervals.read_key(self.cfg.intervals_key_file)),
+                         "strava": strava.StravaAccount(self.cfg.strava_file).configured}
+            except (AttributeError, OSError):
+                files = {"intervals": False, "strava": False}
+            self._setup_cache = cache = (now, files)
+        seat = None
+        if self.seat is not None:
+            latest = self.seat.latest()
+            seat = {"connected": self.seat.connected,
+                    "cm": latest[2] if latest and now - latest[1] < 5 else None}
+        c = self.coach
+        return {"coach": c is not None, "ftp": round(c.ftp) if c and c.ftp else None,
+                "ftp_from": ("setting" if str(getattr(self.cfg, "coach_ftp", "") or "").strip() else "intervals.icu") if c and c.ftp else None,
+                "bands_pct": list(coach.FTP_BOUNDS_PCT), "peloton_bands": coach.FTP_BOUNDS_PCT == coach.PELOTON_BOUNDS_PCT,
+                "seat": seat, "uploads_on": self.uploader is not None,
+                "intervals_upload": getattr(self.cfg, "intervals_upload", None), **cache[1]}
 
     # ------------------------------------------------------------------ the row just saved
     # Once a row is saved as complete (Done, or no stroke for sessions.END_AFTER_S), the page says so, with

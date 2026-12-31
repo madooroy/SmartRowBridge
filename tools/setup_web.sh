@@ -23,8 +23,8 @@ cd "$(dirname "$(readlink -f "$0")")/.."
 
 if [[ ${1:-} == --undo ]]; then
     echo "== Removing the web page =="
-    systemctl disable --now smartrow-web.service 2>/dev/null || true
-    rm -f "$UNIT"
+    systemctl disable --now smartrow-web.service smartrow-setup.path 2>/dev/null || true
+    rm -f "$UNIT" /etc/systemd/system/smartrow-setup.service /etc/systemd/system/smartrow-setup.path
     systemctl daemon-reload
     echo "   service removed"
     exit 0
@@ -38,10 +38,14 @@ fi
 
 echo "== Web page service =="
 install -m 644 deploy/smartrow-web.service "$UNIT"
+# Set up on the page (PIN, intervals.icu, Strava): its root helper, started by a request file.
+install -m 644 deploy/smartrow-setup.service /etc/systemd/system/smartrow-setup.service
+install -m 644 deploy/smartrow-setup.path /etc/systemd/system/smartrow-setup.path
 systemctl daemon-reload
 systemctl enable smartrow-web.service >/dev/null 2>&1
+systemctl enable --now smartrow-setup.path >/dev/null 2>&1
 systemctl restart smartrow-web.service
-echo "   enabled and started"
+echo "   enabled and started (with Set up)"
 
 port=$(sed -n 's/^SRB_WEB_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n 1)
 port=${port:-8080}

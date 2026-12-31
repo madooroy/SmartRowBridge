@@ -1,0 +1,12 @@
+# The web page's Set up leaves a request here (smartrow_bridge/web/setup.py); this starts
+# smartrow-setup.service, the root helper that saves keys and answers (smartrow_bridge/setup_apply.py).
+[Unit]
+Description=Watch for a Set up request from the web page
+StartLimitIntervalSec=0
+
+[Path]
+PathExists=/run/smartrow-bridge-web/setup-request.json
+Unit=smartrow-setup.service
+
+[Install]
+WantedBy=multi-user.target

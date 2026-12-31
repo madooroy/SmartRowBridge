@@ -11,9 +11,11 @@ Pi's can still tell when the bridge has stopped); the saved session summaries,
 /sessions.json (the list), /session/<id>.json (one) and /strokes/<id>.json (its strokes,
 for the photo cards); /progress.json?weeks=N, their trends; /peloton/classes.json, the Peloton
 row classes indexed by tools/peloton_plans.py (for the Classes page), when there is one; and
-/update.json, the installed version and any newer one (update.py). Its one write: POST
-/update/install, from this page only and never while rowing, which asks the updater to run.
-Standard library only.
+/update.json, the installed version and any newer one (update.py). Its writes: POST
+/update/install, from this page only and never while rowing, which asks the updater to run; the
+end-of-row buttons; and Set up (setup.py: /setup/state.json, /setup/pin, /setup/signout; signed in
+with the PIN: /setup.json, /setup/pin/change, /setup/action and /setup/result.json), whose changes the
+root helper makes (setup_apply.py). Standard library only.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from pathlib import Path
 
 from .. import sessions
 from .. import status as status_file
-from . import update
+from . import setup, update
 
 log = logging.getLogger("smartrow_bridge.web")
 
@@ -82,6 +84,8 @@ def status_payload(path: str, now: float | None = None) -> dict:
 SESSION_ACTIONS = {"/session/finish": "finish", "/session/drill": "drill", "/session/discard": "discard",
                    # the page's box for the row just saved: that row only, named by its id
                    "/session/saved-drill": "saved_drill", "/session/saved-discard": "saved_discard"}
+CHECKLIST_CACHE_S = 3.0
+SETUP_ROUTES = ("/setup/pin", "/setup/signout", "/setup/pin/change", "/setup/action")
 SESSION_ID = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}([0-9]{2})?$")
 
 def own_host(host: str) -> bool:
@@ -108,12 +112,17 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "smartrow-web"
+        _cache: tuple | None = None  # Set up's checklist, for CHECKLIST_CACHE_S (each open tab asks every 5 s)
 
-        def _send(self, code: int, body: bytes, content_type: str) -> None:
+        def _send(self, code: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
             self.send_response(code)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")  # never inside another site's page
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -170,6 +179,20 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                 if "check=1" in query.split("&"):
                     body["newer"] = update.newer(version)
                 self._send(HTTPStatus.OK, json.dumps(body).encode(), "application/json")
+            elif route == "/setup/state.json":
+                self._json({"pin_set": setup.pin_set(), "signed_in": setup.signed_in(self.headers.get("Cookie")),
+                            "wait_s": setup.wait_s()})
+            elif route in ("/setup.json", "/setup/result.json"):
+                if not setup.signed_in(self.headers.get("Cookie")):
+                    self._json({"error": "Sign in with the PIN"}, HTTPStatus.UNAUTHORIZED)
+                elif route == "/setup.json":
+                    self._json(self._checklist())
+                else:
+                    rid = urllib.parse.parse_qs(self.path.partition("?")[2]).get("id", [""])[0]
+                    answer = setup.result(rid) if re.fullmatch(r"[0-9a-f]{16}", rid) else None
+                    if answer:
+                        type(self)._cache = None
+                    self._json(answer or {"waiting": True, "busy": setup.busy()})
             elif route == "/manifest.webmanifest":
                 self._send(HTTPStatus.OK, json.dumps(MANIFEST).encode(), "application/manifest+json")
             else:
@@ -179,7 +202,7 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
 
         def do_POST(self) -> None:  # noqa: N802 - what the page can ask: install the update; end, mark or discard the row
             route, _, query = self.path.partition("?")
-            if route not in ("/update/install", *SESSION_ACTIONS):
+            if route not in ("/update/install", *SESSION_ACTIONS, *SETUP_ROUTES):
                 self._send(HTTPStatus.NOT_FOUND, b"Not found\n", "text/plain; charset=utf-8")
                 return
             # Only this page may ask: a browser sends Origin with a POST, and another site's differs.
@@ -193,6 +216,14 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                 return
             if route in SESSION_ACTIONS:
                 self._session_request(SESSION_ACTIONS[route], query)
+                return
+            if route in SETUP_ROUTES:
+                try:
+                    self._setup_post(route)
+                except OSError as exc:  # no state folder: the service file is older than Set up
+                    log.warning("Set up: %s", exc)
+                    self._json({"ok": False, "message": "Set up needs the newer service files: update the Pi "
+                                                        "(Update, or sudo bash install.sh)"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return
             if update.rowing(status_payload(path)):
                 self._send(HTTPStatus.CONFLICT, b"Finish your row first\n", "text/plain; charset=utf-8")
@@ -238,6 +269,106 @@ def make_handler(path: str, session_dir: str = sessions.DEFAULT_DIR, peloton_ind
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, b"Couldn't reach the bridge\n", "text/plain; charset=utf-8")
                 return
             self._send(HTTPStatus.ACCEPTED, json.dumps({"token": token}).encode(), "application/json")
+
+        def _json(self, body: dict, code: int = HTTPStatus.OK, headers: dict | None = None) -> None:
+            self._send(code, json.dumps(body).encode(), "application/json", headers)
+
+        def _body(self) -> dict | None:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if n <= 0 or n > 8192:
+                return None
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return None
+            return body if isinstance(body, dict) else None
+
+        def _setup_post(self, route: str) -> None:
+            """Set up's writes (already checked: from this page, by the Pi's own name)."""
+            cookie = self.headers.get("Cookie")
+            if route == "/setup/signout":
+                setup.sign_out(cookie)
+                self._json({"ok": True}, headers={"Set-Cookie": setup.clear_cookie_header()})
+                return
+            body = self._body()
+            if body is None:
+                self._json({"ok": False, "message": "Bad request"}, HTTPStatus.BAD_REQUEST)
+                return
+            if route == "/setup/pin":
+                token, message = setup.sign_in(str(body.get("pin") or ""), new=body.get("new") is True)
+                if token is None:
+                    self._json({"ok": False, "message": message, "wait_s": setup.wait_s()}, HTTPStatus.FORBIDDEN)
+                else:
+                    self._json({"ok": True, "message": message}, headers={"Set-Cookie": setup.cookie_header(token)})
+                return
+            if not setup.signed_in(cookie):
+                self._json({"ok": False, "message": "Sign in with the PIN"}, HTTPStatus.UNAUTHORIZED)
+                return
+            if route == "/setup/pin/change":
+                token, message = setup.change_pin(str(body.get("old") or ""), str(body.get("pin") or ""))
+                if token is None:
+                    self._json({"ok": False, "message": message}, HTTPStatus.BAD_REQUEST)
+                else:
+                    self._json({"ok": True, "message": message}, headers={"Set-Cookie": setup.cookie_header(token)})
+                return
+            request = setup.clean_request(body)
+            if request is None:
+                self._json({"ok": False, "message": "Unknown request"}, HTTPStatus.BAD_REQUEST)
+                return
+            if setup.busy() or setup.too_soon():
+                self._json({"ok": False, "message": "Still working on the last one: try again in a moment"},
+                           HTTPStatus.CONFLICT)
+                return
+            try:
+                rid = setup.hand_over(request)
+            except OSError as exc:
+                log.warning("Set up request not written: %s", exc)
+                self._json({"ok": False, "message": "Set up isn't installed on the Pi yet: run "
+                                                    "sudo bash tools/setup_web.sh once"}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            self._json({"ok": True, "id": rid}, HTTPStatus.ACCEPTED)
+
+        def _checklist(self) -> dict:
+            """Set up's checklist: the bridge's own view (status "setup"), the Pi, and what is installed."""
+            now = time.time()
+            setup.busy()  # (deletes a request the helper never took: it may hold a key)
+            if self._cache and now - self._cache[0] < CHECKLIST_CACHE_S:
+                return self._cache[1]
+            st = status_payload(path)
+            live = st.get("age_s") is not None and st["age_s"] <= 10
+            last_upload = None
+            newest = sorted((p.stem for p in Path(session_dir).glob("*.json") if SESSION_ID.match(p.stem)), reverse=True)
+            for sid in newest[:10]:
+                record = sessions.read_session(session_dir, sid) or {}
+                for dest, mark in (record.get("uploads") or {}).items():
+                    if isinstance(mark, dict) and mark.get("sent_at") and not mark.get("failed"):
+                        if last_upload is None or mark["sent_at"] > last_upload["at"]:
+                            last_upload = {"at": mark["sent_at"], "to": dest}
+                if last_upload:
+                    break
+            version = update.installed() or {}
+            saved = dict(st.get("setup") or {}) if live else None
+            known = setup.known_state()  # what the helper just saved: newer than the bridge's 10 s look
+            if known and (saved is None or known.get("time", 0) > now - 30):
+                saved = {**(saved or {}), "intervals": bool(known.get("intervals")), "strava": bool(known.get("strava"))}
+            out = {
+                "bridge": {"running": live, "stage": st.get("stage"), "pulley": st.get("pulley"),
+                           "smartrow_app": st.get("smartrow_app"), "fitness_app": st.get("fitness_app"),
+                           "fitness_name": st.get("fitness_name"), "heart_rate": st.get("heart_rate")},
+                "setup": saved,
+                "pi": setup.health(session_dir),
+                "display": {"installed": setup.service_installed("smartrow-display.service"),
+                            "running": setup.service_active("smartrow-display.service")},
+                "peloton_classes": Path(peloton_index).exists(),
+                "setup_helper": setup.service_installed("smartrow-setup.path"),
+                "last_upload": last_upload,
+                "version": version.get("commit") if isinstance(version, dict) else None,
+            }
+            type(self)._cache = (now, out)
+            return out
 
         def log_message(self, fmt: str, *args) -> None:  # one request a second: keep the journal quiet
             log.debug("%s %s", self.address_string(), fmt % args)

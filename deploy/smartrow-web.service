@@ -22,6 +22,11 @@ ProtectSystem=strict
 ReadWritePaths=-/var/lib/smartrow-bridge/update
 RuntimeDirectory=smartrow-bridge-web
 RuntimeDirectoryMode=0755
+# Set up's own state: the PIN's hash and the devices signed in (web/setup.py), this service's only.
+StateDirectory=smartrow-bridge-web
+StateDirectoryMode=0700
+# Set up's requests for the root helper go in the runtime directory too (setup-request.json, watched
+# by smartrow-setup.path), written 0600: only this service and root can read them.
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

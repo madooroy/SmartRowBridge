@@ -129,7 +129,11 @@ fi
 # Optional web page (tools/setup_web.sh): keep its service file up to date.
 if [[ -f /etc/systemd/system/smartrow-web.service ]]; then
     install -m 644 deploy/smartrow-web.service /etc/systemd/system/smartrow-web.service
+    # Set up on the page: its root helper (added Dec 2026: installed here too, so an update brings it)
+    install -m 644 deploy/smartrow-setup.service /etc/systemd/system/smartrow-setup.service
+    install -m 644 deploy/smartrow-setup.path /etc/systemd/system/smartrow-setup.path
     systemctl daemon-reload
+    systemctl enable --now smartrow-setup.path >/dev/null 2>&1 || true
     systemctl try-restart smartrow-web.service
 fi
 

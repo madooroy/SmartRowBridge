@@ -52,6 +52,7 @@ def build(
     finish: dict | None = None,
     drill: bool = False,
     saved: dict | None = None,
+    setup: dict | None = None,
 ) -> dict:
     m = asdict(metrics)
     for key in ("last_stroke_time", "stopped"):
@@ -73,6 +74,7 @@ def build(
         "finish": finish,  # the last "Done" request handled: {"token", "session"} (see request_path)
         "drill": drill,  # this session is marked as drills (B held on the screen)
         "saved": saved,  # the row just saved: {"session", "how", "elapsed_s", "distance_m", "drill", "left_s"}
+        "setup": setup,  # for the web page's Set up checklist (bridge._setup_status); never a key
     }
 
 
