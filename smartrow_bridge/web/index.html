@@ -3574,7 +3574,12 @@ async function suRefresh() {
   const pct = u.bands_pct || [44, 72, 88, 116];
   const cols = ["#888", C.blue, C.green, C.amber, C.red], widths = [pct[0], pct[1] - pct[0], pct[2] - pct[1], pct[3] - pct[2], 24];
   $("suFtp").innerHTML = (u.ftp ? suRow(true, "FTP", `${u.ftp} W · from ${esc(u.ftp_from || "")}`) : suRow(null, "FTP", "none yet")) +
-    `<div style="display:flex;gap:3px;margin:8px 0 4px">${widths.map((w, i) => `<div style="flex:${w};height:10px;border-radius:3px;background:${cols[i]}"></div>`).join("")}</div>` +
+    `<div style="display:flex;gap:3px;margin:8px 0 2px">${widths.map((w, i) => `<div style="flex:${w};height:10px;border-radius:3px;background:${cols[i]}"></div>`).join("")}</div>` +
+    // the watt edges under the bar, each at its own edge (with an FTP); else the % edges
+    `<div style="position:relative;height:1.4em;margin:0 0 6px;font-size:var(--label);color:var(--fg)">${pct.map((x, i) => {
+      const at = widths.slice(0, i + 1).reduce((t, w) => t + w, 0) / widths.reduce((t, w) => t + w, 0) * 100;
+      return `<span style="position:absolute;left:${at.toFixed(1)}%;transform:translateX(-50%)">${u.ftp ? Math.round(u.ftp * x / 100) : x + "%"}</span>`;
+    }).join("")}</div>` +
     `<div class="note">${u.peloton_bands === false ? "Your own band edges (SRB_COACH_BANDS)" : "Peloton's bands"}: ${pct.join(" · ")} % of FTP` +
     (u.ftp ? ` (${pct.map((x) => Math.round(u.ftp * x / 100)).join(" · ")} W)` : "") +
     `. The FTP comes from intervals.icu (Settings, Rowing) or SRB_COACH_FTP; other edges: SRB_COACH_BANDS (README, Settings).</div>`;
