@@ -73,6 +73,22 @@ class EffortTest(unittest.TestCase):
 
 
 class CoachWiringTest(unittest.TestCase):
+    def test_effort_strokes_are_never_easy(self):
+        from tests.test_coach import FULL, STEADY, Rower
+        r = Rower()
+        seat = {"catch": 0.0, "legs": 0.0, "knees_before": None, "peak_v": 0.0, "peak_t": 0.0}
+        r.coach._seat_events = lambda st: {**seat, "order": float(st.time)}  # every stroke measured
+        plan = [(60, 110, STEADY, 115)]
+        for _ in range(3):
+            plan += [(21, 152, FULL, 119), (40, 110, STEADY, 115)]
+        for n, w, c, length in plan:
+            r.row(n, w, c, length)
+        efforts = [(i.started_at, i.started_at + i.duration_s) for i in r.coach.intervals]
+        self.assertEqual(len(efforts), 3)
+        for t, _, easy in r.coach.order.values:
+            if easy:
+                self.assertFalse(any(a - 0.01 <= t <= b for a, b in efforts), (t, efforts))
+
     def test_with_order_only_replaces_looks_good(self):
         from smartrow_bridge.coach import IntervalCoach
         c = IntervalCoach()

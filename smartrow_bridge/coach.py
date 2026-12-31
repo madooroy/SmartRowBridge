@@ -1012,6 +1012,9 @@ class IntervalCoach:
         """Take one stroke. Returns the summary if this stroke ended an effort."""
         self.preview_curve = None
         finished = None
+        # Easy before this stroke (for the drive order): a stroke that ends an effort belongs to it,
+        # though the effort is closed (and the recovery count set) by the time the stroke is done.
+        easy_before = self.effort is None and self.recovery_left == 0
         if self.last_time is not None:
             gap = s.time - self.last_time
             if gap > NEW_SESSION_S or s.stroke_count < self.last_count or \
@@ -1085,7 +1088,9 @@ class IntervalCoach:
         # value out), after the effort and the Easy cue are settled for this stroke. The cue only in Easy
         # rowing, where the banner shows LOOKS GOOD (not over another cue or the drift note, not in a
         # Recovery stretch, judged as state() does): efforts change the measure with the force.
-        easy = self.effort is None and self.recovery_left == 0 and self.ready
+        easy = easy_before and self.effort is None and self.recovery_left == 0 and self.ready
+        if self.effort is not None and self.effort.strokes:
+            self.order.not_easy_from(self.effort.strokes[0].time)  # strokes back-dated into the effort
         recovery = self.intensity(statistics.median(stroke_power(r) for r in self.recent)) == "Recovery"
         self.order.add(s.time, events.get("order") if events else None, easy=easy,
                        showable=easy and self.easy_cue == "good" and not recovery and not self.live_drift())

@@ -121,6 +121,15 @@ class DriveOrder:
         self.cue = self.off = False
         self.missed = 0
 
+    def not_easy_from(self, t0: float) -> None:
+        """The strokes from t0 on belong to an effort (it began a few strokes back): not Easy."""
+        for k in range(len(self.values) - 1, -1, -1):
+            t, v, e = self.values[k]
+            if t < t0:
+                break
+            if e:
+                self.values[k] = (t, v, False)
+
     def shown_now(self) -> bool:
         """The cue is up and can be seen."""
         return self.cue and self.showable
