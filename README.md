@@ -38,7 +38,8 @@ USB Bluetooth dongle (peripheral, Bumble): two advertising sets, two connections
 
 On top of the bridge, the Pi can coach your rowing (**PiRowingCoach**). It watches every stroke's force curve
 against your own Easy stroke and gives one short cue: **LOOKS GOOD**, **EARLIER PUSH**, **LONGER STROKES**,
-**STRONGER FINISH** or **BETTER TRANSITION**.
+**STRONGER FINISH** or **BETTER TRANSITION**. With a seat sensor it also shows **LEGS FIRST**: how much of
+the drive your legs did before the back and arms joined in, against your own best.
 
 <img src="docs/images/coach-floating-window.png" alt="Floating window during an effort: watts in their zone colour, stroke rate and time; Peloton-style power zone bar; the stroke's force curve over the Easy shape; the drive and recovery bar (at 24 spm or less); the banner with the effort, its band, average power and pace, and LOOKS GOOD; heart-rate zone box" width="300"> <img src="docs/images/coach-earlier-push.png" alt="The same view with an EARLIER PUSH cue: the stroke's peak comes later than the Easy shape's" width="300">
 
@@ -511,6 +512,10 @@ at 70 W or 250 W.
     your last 8 strokes: a break in the handover after the peak. Let the phases overlap. The screens ring
     the stall on the curve (white on this stroke; grey where the recent ones stalled when this one didn't).
     Efforts only: at Easy force the pulley's 16 N steps can't tell a stall from rounding.
+  - **LEGS FIRST** (amber; seat sensor only; Easy rowing only): the back and arms are joining in sooner
+    than in your best rowing. The banner says *legs, then back, then arms*; the curve keeps its LOOKS GOOD
+    colour, as the shape is fine. Only in place of LOOKS GOOD: never over another cue or the drift note,
+    never in Recovery or an effort. See *Legs first* below.
 
   The pulley measures force at fixed distances along the stroke (about every 5.8 cm), so a shorter stroke
   simply has fewer points. The finish and the push are measured against each stroke's own length, so a
@@ -614,6 +619,30 @@ at the start*); it is a note, never in place of a cue, and a longer stroke or fi
 used (`thresholds`), so a tuning change later doesn't make old sessions unreadable. (Efforts are not judged
 against the fresh stroke: your Easy stroke changes over a row, by up to 15 % in the finish, and against
 the early stroke a late effort that held the shape you were rowing at the time read as going short.)
+
+**Legs first (drive order).** With the seat sensor, each stroke is measured for how much of the handle's
+travel is done when your legs go flat (the seat stops), the handle's position worked out from the pulley's
+force curve: lower means the legs did more of the drive before the body and arms came in. Checked against
+side-on video of two rows (r = 0.61 and 0.80 per stroke). The technique guides give the order (legs, then
+body as the legs are nearly straight, then arms: [docs/form-targets.md](docs/form-targets.md)) but no
+number for it, so this is **your own measure against your own best**, with no target line anywhere:
+
+- **Your reference:** the middle of your last 5 rows' best stretches (75 strokes of Easy rowing, about
+  5 minutes; drill rows and rows over 30 days old don't count). Until a row has one saved, the current row's own best so far.
+- **Live:** the middle of your last 10 strokes, as a bar under the drive and recovery bar on the web page
+  and the floating window (green, amber while the cue is up), with your reference ("ref") as a white
+  tick; in efforts too, for information. The Pi's screen shows only the LEGS FIRST badge (no room for
+  another bar).
+- **The cue:** when that live value is more than your usual stroke-to-stroke spread above the reference
+  (twice the spread, kept between 3 and 8 points). A nudge, not a standing sign: up for 20 strokes at
+  most, then quiet for 40. Never in the first 75 strokes (the warm-up), and only in Easy rowing: efforts
+  raise the measure by a few points with the force (replays of two rows), so they aren't judged by it.
+  While another cue has the banner the nudge waits; it isn't used up or counted. If the seat sensor goes
+  quiet, the bar goes after 5 strokes.
+- **Afterwards:** the session view has a LEGS FIRST tile (the middle of the row's Easy strokes, its best
+  stretch, the reference and how often the cue came up; rows with 40 or more measured strokes), each effort card shows it for the first and last third, and
+  the progress page has a LEGS FIRST chart with a sentence in the findings. The strokes file has an
+  `order_pct` column.
 
 **BETTER TRANSITION.** A fourth live cue, for a stall just after the peak: the force stops falling for a
 sample or two, then drops again. In efforts only, as the pulley's 16 N force steps are too coarse at Easy

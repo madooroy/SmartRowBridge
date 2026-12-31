@@ -390,7 +390,10 @@ def findings(result: dict | None) -> list[str]:
 
 class Folder:
     """The workouts folder: arms the coach with a workout file put there (the newest), cancels it if the
-    file goes before the row starts, and moves it to done/ once it has started (so it runs once)."""
+    file goes before the row starts, swaps it for a newer file put there before then, and moves it to
+    done/ once the row has really started (so it runs once). A stray pull or two that starts a workout
+    (coach.LEAD_STROKES) is not the row: the coach puts the workout back to waiting, and the file stays,
+    so it can still be removed or replaced."""
 
     CHECK_S = 3.0
 
@@ -398,6 +401,7 @@ class Folder:
         from pathlib import Path
         self.dir = Path(directory)
         self.file = None  # the file the armed workout came from
+        self._mtime = 0.0  # its modification time when armed: a newer file replaces it before the row
         self.player: Player | None = None
         self._next_check = 0.0
         self._bad: set = set()  # (name, mtime) of files that couldn't be read: not tried again
@@ -407,18 +411,28 @@ class Folder:
         if now < self._next_check:
             return
         self._next_check = now + self.CHECK_S
+        from .coach import LEAD_STROKES
         if self.player is not None:
+            w = coach.workout
+            if w is not self.player and w is not None and w.original is self.player.original:
+                self.player = w  # a stray pull started it; the coach put a fresh copy back to waiting
             if coach.workout is not self.player:  # dropped with its session
                 self.player = self.file = None
-            elif self.player.started:
+            elif self.player.started and (self.file is None or coach.strokes_total >= LEAD_STROKES):
                 if self.file is not None:
                     self._archive()
                 return
+            elif self.player.started:
+                return  # the first few strokes: maybe a stray pull, so the file stays for now
             elif not self.file.exists():
                 log.info("Workout %s cancelled (its file was removed)", self.player.workout.name)
                 coach.workout = None
                 self.player = self.file = None
                 return
+            elif self._newer():
+                log.info("Workout %s replaced by a newer file", self.player.workout.name)
+                coach.workout = None
+                self.player = self.file = None
             else:
                 return
         if coach.workout is not None:
@@ -442,11 +456,22 @@ class Folder:
                 log.warning("Workout file %s can't be followed: %s", path.name, exc)
                 self._bad.add(key)
                 continue
-            self.player, self.file = Player(plan), path
+            self.player, self.file, self._mtime = Player(plan), path, path.stat().st_mtime
             coach.workout = self.player
             log.info("Workout %s ready (%s, %d steps%s): it starts with your next stroke", plan.name, path.name,
                      len(plan.steps), f", {round(plan.total_s / 60)} min" if plan.timed else "")
             return
+
+    def _newer(self) -> bool:
+        """A workout file newer than the armed one, or the armed file saved again (unreadable ones
+        already tried: no)."""
+        try:
+            if self.file.stat().st_mtime > self._mtime:
+                return True  # the same file saved again (a new export under the same name)
+            return any(p.is_file() and p != self.file and p.stat().st_mtime > self._mtime
+                       and (p.name, p.stat().st_mtime) not in self._bad for p in self.dir.glob("*.fit"))
+        except OSError:
+            return False
 
     def _archive(self) -> None:
         import time as _time

@@ -197,10 +197,10 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(sessions.STROKE_COLUMNS[7:], ["drive_s", "flag_drive_s", "flag_recovery_s",
                                                        "flag_on_t", "flag_off_t", "catch_t", "legs_flat_t", "knees_t",
                                                        "flag_on_prev_t", "flag_off_prev_t",
-                                                       "seat_peak_v", "seat_peak_t"])
-        self.assertEqual(rows[0][7:], [None, 0.9, 2.1, -0.95, -0.05] + [None] * 7)  # s from 1st stroke
-        self.assertEqual(rows[1][7:], [1.12] + [None] * 11)
-        self.assertEqual(rows[2][10:], [5.0, 5.8, 4.6, 5.5, 3.0, 4.9, 5.7, 112.3, 5.1])
+                                                       "seat_peak_v", "seat_peak_t", "order_pct"])
+        self.assertEqual(rows[0][7:], [None, 0.9, 2.1, -0.95, -0.05] + [None] * 8)  # s from 1st stroke
+        self.assertEqual(rows[1][7:], [1.12] + [None] * 12)
+        self.assertEqual(rows[2][10:], [5.0, 5.8, 4.6, 5.5, 3.0, 4.9, 5.7, 112.3, 5.1, None])
         self.assertEqual(len(rows[0]), len(sessions.STROKE_COLUMNS))
 
     def test_bridge_handles_done_from_the_screen(self):

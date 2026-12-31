@@ -263,13 +263,14 @@ class FolderTest(unittest.TestCase):
         self.assertIsNone(coach.workout)
 
     def test_a_stray_pull_then_quiet_goes_back_to_waiting_without_another_stroke(self):
-        from smartrow_bridge.coach import LEAD_GAP_S, IntervalCoach
+        from smartrow_bridge.coach import LEAD_GAP_S, LEAD_STROKES, IntervalCoach
         path = os.path.join(self.dir, "plan.fit")
         write_fit(path, "Plan", [timed(30, 120), timed(30, 120)])
         coach, folder = IntervalCoach(), workout.Folder(self.dir)
         folder.tick(coach, 0)
         coach.add(self.stroke(10.0, 100, 0))  # the pull that wakes the pulley: starts it
-        folder.tick(coach, 11.0)  # (the file goes to done/ once its workout starts)
+        folder.tick(coach, 11.0)  # (the file stays: a stray pull may not be the row)
+        self.assertTrue(os.path.exists(path))
         coach.state(10.0 + LEAD_GAP_S - 1)
         self.assertTrue(coach.workout.started)  # not yet: it may be the row
         coach.state(10.0 + LEAD_GAP_S + 1)
@@ -284,7 +285,59 @@ class FolderTest(unittest.TestCase):
         armed = coach.workout
         folder.tick(coach, 301.0)
         self.assertIs(coach.workout, armed)  # the same workout carries on: not armed twice
-        self.assertEqual(list(Path(self.dir).glob("*.fit")), [])
+        self.assertTrue(os.path.exists(path))  # under LEAD_STROKES: the file still there
+        for i in range(1, LEAD_STROKES):
+            coach.add(self.stroke(300.0 + 3 * i, 100, 5 + i))
+        folder.tick(coach, 340.0)
+        self.assertIs(coach.workout, armed)
+        self.assertEqual(list(Path(self.dir).glob("*.fit")), [])  # the row: to done/
+
+    def test_a_newer_file_replaces_a_workout_a_stray_pull_started(self):
+        from smartrow_bridge.coach import LEAD_GAP_S, IntervalCoach
+        old = os.path.join(self.dir, "old.fit")
+        write_fit(old, "Old", [timed(30, 120)])
+        os.utime(old, (1e9, 1e9))
+        coach, folder = IntervalCoach(), workout.Folder(self.dir)
+        folder.tick(coach, 0)
+        coach.add(self.stroke(10.0, 100, 0))  # a stray pull starts Old
+        folder.tick(coach, 11.0)
+        coach.state(10.0 + LEAD_GAP_S + 1)  # quiet: back to waiting
+        self.assertFalse(coach.workout.started)
+        folder.tick(coach, 50.0)
+        self.assertTrue(os.path.exists(old))  # not moved to done/
+        write_fit(os.path.join(self.dir, "new.fit"), "New", [timed(60, 140)])
+        folder.tick(coach, 60.0)  # (not assertLogs: another test file leaves this logger disabled)
+        self.assertEqual(coach.workout.workout.name, "New")
+        os.remove(old)  # the old file going now changes nothing
+        folder.tick(coach, 70.0)
+        self.assertEqual(coach.workout.workout.name, "New")
+
+    def test_the_same_file_saved_again_replaces_it(self):
+        from smartrow_bridge.coach import IntervalCoach
+        path = os.path.join(self.dir, "plan.fit")
+        write_fit(path, "Old", [timed(30, 120)])
+        os.utime(path, (1e9, 1e9))
+        coach, folder = IntervalCoach(), workout.Folder(self.dir)
+        folder.tick(coach, 0)
+        self.assertEqual(coach.workout.workout.name, "Old")
+        write_fit(path, "New", [timed(60, 140)])  # a new export under the same name
+        folder.tick(coach, 10.0)
+        self.assertEqual(coach.workout.workout.name, "New")
+        folder.tick(coach, 20.0)
+        self.assertEqual(coach.workout.workout.name, "New")  # once: not swapped again and again
+
+    def test_a_workout_put_back_to_waiting_can_still_be_cancelled(self):
+        from smartrow_bridge.coach import LEAD_GAP_S, IntervalCoach
+        path = os.path.join(self.dir, "plan.fit")
+        write_fit(path, "Plan", [timed(30, 120)])
+        coach, folder = IntervalCoach(), workout.Folder(self.dir)
+        folder.tick(coach, 0)
+        coach.add(self.stroke(10.0, 100, 0))
+        coach.state(10.0 + LEAD_GAP_S + 1)
+        folder.tick(coach, 50.0)
+        os.remove(path)
+        folder.tick(coach, 60.0)
+        self.assertIsNone(coach.workout)
 
     def test_a_real_row_paused_keeps_its_workout(self):
         from smartrow_bridge.coach import LEAD_GAP_S, LEAD_STROKES, IntervalCoach

@@ -612,9 +612,10 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
         if cue == "good" and drift:
             cue = None
         text, colour = CUES.get(cue, ("", BLUE)) if cue else ("", BLUE)
+        curve_colour = CUES["good"][1] if cue == "order" else colour  # the drive order isn't the curve's
         rhythm = coach.get("rhythm") if rowing and not recovering else None
         bottom = 164 if hr_shown else 190  # the curve (and rhythm bar) down to the slim cue banner
-        _plot_curves(draw, (4, 92, WIDTH - 4, bottom - 17 if rhythm else bottom), coach["stroke_curve"], steady, colour, "both",
+        _plot_curves(draw, (4, 92, WIDTH - 4, bottom - 17 if rhythm else bottom), coach["stroke_curve"], steady, curve_colour, "both",
                      grid=force_scale(status))
         if rhythm:
             _rhythm_bar(draw, (4, bottom - 13, WIDTH - 4, bottom), rhythm)
@@ -629,7 +630,8 @@ def rowing_screen(status: dict | None, now: float, uptime: float) -> Image.Image
             _banner(draw, bottom, "RECOVERY", BLUE, "nothing judged")
         elif cue:
             steady_w = coach.get("steady_power_w")
-            _banner(draw, bottom, "EASY", easy_band, f"your Easy {steady_w} W" if steady_w else "", text, colour)
+            _banner(draw, bottom, "EASY", easy_band, "legs, then back, arms" if cue == "order"
+                    else f"your Easy {steady_w} W" if steady_w else "", text, colour)
         elif drift and coach.get("cue"):  # judged (not learning), and nothing more pressing
             note = drift.removeprefix("Easy: ").removesuffix(" than at the start")  # the title says Easy
             _banner(draw, bottom, "EASY", easy_band, note, sub_colour=AMBER, shrink=True)
@@ -696,6 +698,7 @@ CUES = {
     "legs": ("EARLIER PUSH", AMBER),
     "length": ("LONGER STROKES", AMBER),
     "transition": ("BETTER TRANSITION", AMBER),
+    "order": ("LEGS FIRST", AMBER),  # drive order (smartrow_bridge/order.py): legs, then back, then arms
     "good": ("LOOKS GOOD", GREEN),
 }
 RATING_COLOURS = {"good": GREEN, "ok": AMBER, "short": RED}
@@ -952,7 +955,8 @@ def interval_screen(status: dict, now: float, uptime: float) -> Image.Image:
     # The force curve, as in the SmartRow app: each stroke over your steady shape (grey), the force
     # missing against steady filled in light grey. A shorter stroke ends before the steady curve does.
     stroke = live.get("stroke_curve") or live.get("curve") or []
-    curve_colour = CUES.get(live.get("cue"), ("", FG))[1] if live.get("cue") else FG
+    curve_colour = (CUES.get(live.get("cue"), ("", FG))[1] if live.get("cue") not in (None, "order")
+                    else CUES["good"][1] if live.get("cue") == "order" else FG)
     rhythm = (status.get("coach") or {}).get("rhythm") if status.get("rowing") else None
     _plot_curves(draw, (4, 92, WIDTH - 4, bottom - 17 if rhythm else bottom), stroke, live.get("steady_curve") or [],
                  curve_colour, "both", live.get("stall"), grid=force_scale(status))

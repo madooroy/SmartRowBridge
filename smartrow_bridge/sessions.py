@@ -297,7 +297,7 @@ def distance_offset(distances: list[int]) -> int:
 STROKE_COLUMNS = ["t", "distance_m", "power_w", "spm", "heart_rate", "length_cm", "force_n",
                   "drive_s", "flag_drive_s", "flag_recovery_s", "flag_on_t", "flag_off_t",
                   "catch_t", "legs_flat_t", "knees_t", "flag_on_prev_t", "flag_off_prev_t",
-                  "seat_peak_v", "seat_peak_t"]
+                  "seat_peak_v", "seat_peak_t", "order_pct"]
 
 
 def stroke_rows(coach: IntervalCoach) -> list[list]:
@@ -311,9 +311,10 @@ def stroke_rows(coach: IntervalCoach) -> list[list]:
     def at(row: tuple, i: int) -> float | None:  # a clock time, as seconds from the first stroke
         return round(row[i] - t0, 3) if len(row) > i and row[i] else None
 
+    order = {t: v for t, v, _ in getattr(getattr(coach, "order", None), "values", [])}  # drive order, % (order.py)
     return [[round(r[0] - t0, 2), r[1], round(r[2], 1), round(r[3], 1), r[4], r[5], list(r[6]),
              secs(r, 7), secs(r, 8), secs(r, 9), *(at(r, i) for i in range(10, 17)),
-             round(r[17], 1) if len(r) > 17 and r[17] else None, at(r, 18)]
+             round(r[17], 1) if len(r) > 17 and r[17] else None, at(r, 18), order.get(r[0])]
             for r in coach.stroke_log]
 
 
@@ -529,8 +530,39 @@ def latest_fresh_easy(directory: str, now: float | None = None, max_age_days: fl
         fresh = record.get("fresh_easy")
         if fresh and fresh.get("curve"):
             return {**fresh, "session": record.get("id", path.stem), "expect": learned_finish(directory, now),
-                    "stall_usual": usual_stall(directory, now), "rhythm_last": last_rhythm(directory, now)}
+                    "stall_usual": usual_stall(directory, now), "rhythm_last": last_rhythm(directory, now),
+                    "order_ref": best_order(directory, now)}
     return None
+
+
+ORDER_ROWS = 5  # drive order: the reference is the middle of the last this many rows' best stretches
+
+
+def best_order(directory: str, now: float | None = None, days: float = 30) -> dict | None:
+    """The drive-order reference for the next row (order.py): the median of the best stretches of the
+    last ORDER_ROWS rows that measured it (not drills), with their spread; None without any. The middle
+    of a few rows, not the single best, so one unusual row (a drill done well) doesn't set it. With an
+    even count the upper of the two middle ones: the more lenient, as the cue is a nudge."""
+    now = time.time() if now is None else now
+    found: list[tuple[float, float, str]] = []
+    for path in sorted(Path(directory).glob("*.json"), reverse=True):
+        if not ID_PATTERN.match(path.stem):
+            continue
+        record = read_session(directory, path.stem)
+        if not record or record.get("drill"):
+            continue
+        if now - record.get("started_at", 0) > days * 86400:
+            break
+        o = record.get("order") or {}
+        if o.get("best") is not None:
+            found.append((o["best"], o.get("best_spread") or 0.0, record.get("id", path.stem)))
+            if len(found) >= ORDER_ROWS:
+                break
+    if not found:
+        return None
+    found.sort()
+    mid = found[len(found) // 2]
+    return {"pct": mid[0], "spread": mid[1], "session": mid[2], "rows": len(found)}
 
 
 def last_rhythm(directory: str, now: float | None = None, days: float = 30) -> dict | None:
@@ -829,6 +861,7 @@ def session_point(record: dict) -> dict:
         "easy_back_pct": round(fresh["back_share"] * 100, 1) if fresh.get("back_share") else None,
         "easy_peak_pct": round(peak_position(fresh["curve"])) if fresh.get("curve") else None,
         **_rhythm_point(record),
+        **_order_point(record),
         **_trend_flags(record, iv),
     }
 
@@ -864,6 +897,15 @@ def _rhythm_point(record: dict) -> dict:
         return {}
     return {"rhythm_ratio": easy.get("ratio"), "rhythm_drive_s": ph.get("drive"), "rhythm_parked_s": ph.get("parked"),
             "rhythm_slide_s": ph.get("slide"), "rhythm_load_s": ph.get("load"), "rhythm_body_s": ph.get("body")}
+
+
+def _order_point(record: dict) -> dict:
+    """The drive order (order.py): the row's median share of the handle's travel done when the legs went
+    flat, and its best stretch; empty for drill rows and rows without the seat sensor."""
+    o = record.get("order") or {}
+    if record.get("drill") or o.get("median") is None:
+        return {}
+    return {"order_pct": o["median"], "order_best": o.get("best")}
 
 
 def _trend(points: list[dict], key: str) -> tuple[float, float] | None:
@@ -960,6 +1002,12 @@ def progress_findings(points: list[dict], weeks: int | None, now: float | None =
         r0, r1 = f"1:{ratio[0]:.1f}", f"1:{ratio[1]:.1f}"
         out.append("Rhythm in Easy rowing (seat sensor): " + (f"{r0} to {r1}" if r0 != r1 else f"held at {r1}") + f"; drive {drive[0]:.2f} to "
                    f"{drive[1]:.2f} s; parked after the finish {parked[0]:.2f} to {parked[1]:.2f} s.")
+    order = _trend(points, "order_pct")
+    if order:  # the drive order: lower = more of the legs' push done before the back opens
+        a, b = order
+        out.append("Legs first (seat sensor): the handle had done " + (f"{a:.0f}% to {b:.0f}%" if abs(b - a) >= 2 else f"about {b:.0f}%")
+                   + " of its travel when your legs went flat" + (": more of the drive from the legs." if a - b >= 2 else
+                   ": more of it from the back and arms." if b - a >= 2 else "."))
     st = _trend(points, "steadiness")
     if st:
         a, b = st

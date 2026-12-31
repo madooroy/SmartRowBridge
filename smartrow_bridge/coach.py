@@ -91,6 +91,7 @@ import statistics
 from collections import deque
 from dataclasses import dataclass, field
 
+from . import order as order_mod
 from .protocol import FORCE_SAMPLES, StrokeCurve
 
 log = logging.getLogger(__name__)
@@ -595,6 +596,7 @@ class IntervalSummary:
     no_reference: bool = False  # no Easy rowing before it (a row that starts hard): nothing to judge it against
     reference: str = "local"  # what it was judged against: local (the Easy rowing just before), fresh, steady
     over: dict | None = None  # over_effort: its last third against its first (None: too short to split)
+    order: tuple[float, float] | None = None  # drive order (order.py): median % in its first and last third
 
     @property
     def finish_known(self) -> bool:
@@ -686,6 +688,7 @@ class IntervalSummary:
     def as_dict(self) -> dict:
         return {
             "index": self.index,
+            "order": list(self.order) if self.order else None,
             "duration_s": round(self.duration_s),
             "strokes": self.strokes,
             "power_w": round(self.power_w),
@@ -883,6 +886,7 @@ class IntervalCoach:
         self.baseline: dict | None = dict(self.saved_ref) if self.saved_ref else None
         self.expect = {**EXPECTED_FINISH, **((self.saved_ref or {}).get("expect") or {})}
         self.stall_usual = (self.saved_ref or {}).get("stall_usual")  # sessions.usual_stall, for the cards
+        self.order = order_mod.DriveOrder((self.saved_ref or {}).get("order_ref"))  # drive order (seat sensor)
         peak = max((self.saved_ref or {}).get("curve") or [0])
         self.force_ceiling = (math.ceil(peak * FORCE_CEILING_X / FORCE_CEILING_ROUND_N) * FORCE_CEILING_ROUND_N
                               if peak > 0 else FORCE_CEILING_DEFAULT_N)
@@ -968,7 +972,17 @@ class IntervalCoach:
         start = phases.look_from(s.flag_on_t, s.flag_off_t, base) - 0.5
         try:
             readings = self.seat_window(start, s.time)
-            return phases.stroke_events(readings, s.flag_on_t, s.flag_off_t, base or None, prev_legs or None)
+            events = phases.stroke_events(readings, s.flag_on_t, s.flag_off_t, base or None, prev_legs or None)
+            if events:
+                try:  # the drive order on its own: a failure there keeps the seat timing
+                    events["order"] = order_mod.measure(
+                        {"catch_t": events["catch"], "legs_flat_t": events["legs"], "flag_on_t": s.flag_on_t,
+                         "flag_off_t": s.flag_off_t, "length_cm": s.stroke_length_cm, "force_n": list(s.force_n)},
+                        readings)
+                except Exception:  # noqa: BLE001
+                    log.exception("Measuring the drive order failed")
+                    events["order"] = None
+            return events
         except Exception:  # noqa: BLE001 - the seat must never break coaching
             log.exception("Timing the stroke with the seat sensor failed")
             return None
@@ -1006,6 +1020,7 @@ class IntervalCoach:
             elif gap > GAP_S:
                 finished = self._finish(self.last_time)
                 self.recent.clear()
+                self.order.pause()
         self.last_time, self.last_count = s.time, s.stroke_count
         if self.first_time is None:
             self.first_time = s.time
@@ -1066,6 +1081,14 @@ class IntervalCoach:
                 else:
                     self.below_end = 0
                 self._update_cue()
+        # The drive order (order.py), every stroke (None: not measured, so a seat dropout ages the live
+        # value out), after the effort and the Easy cue are settled for this stroke. The cue only in Easy
+        # rowing, where the banner shows LOOKS GOOD (not over another cue or the drift note, not in a
+        # Recovery stretch, judged as state() does): efforts change the measure with the force.
+        easy = self.effort is None and self.recovery_left == 0 and self.ready
+        recovery = self.intensity(statistics.median(stroke_power(r) for r in self.recent)) == "Recovery"
+        self.order.add(s.time, events.get("order") if events else None, easy=easy,
+                       showable=easy and self.easy_cue == "good" and not recovery and not self.live_drift())
         return finished
 
     def _hard(self, watts: float) -> bool:
@@ -1263,6 +1286,7 @@ class IntervalCoach:
             cut_off_pct=cut_off_pct(strokes),
             no_reference=not ref["back_share"],
             over=over_effort(strokes),
+            order=order_mod.thirds(self.order.between(strokes[0].time, strokes[-1].time)),
         )
 
     # ------------------------------------------------------------ live cue
@@ -1325,6 +1349,11 @@ class IntervalCoach:
         """The first FRESH_FROM_S of a row: warm-up strokes are shorter, so no Easy cues yet."""
         return self.first_time is None or (self.last_time or 0) - self.first_time < FRESH_FROM_S
 
+    def _with_order(self, cue: str | None) -> str | None:
+        """LEGS FIRST ("order") in place of LOOKS GOOD while the drive order cue is up (order.py; Easy
+        rowing only): the force curve's own cues come first."""
+        return "order" if cue == "good" and self.order.shown_now() else cue
+
     def _update_easy_cue(self) -> None:
         if self.baseline is None or len(self.easy_window) < CUE_MIN or self.warming_up():
             self.easy_cue = None
@@ -1351,6 +1380,7 @@ class IntervalCoach:
         el = early_late(self.stroke_log, self.steady_power())
         from . import workout as workout_mod
         workout_result = self.workout.result(self.stroke_log, self.first_time) if self.workout else None
+        order_summary = self.order.summary(self.first_time)
         if hr:
             for d, h in zip(intervals, hr.pop("intervals")):
                 d.update(h)
@@ -1366,6 +1396,7 @@ class IntervalCoach:
             # For shading the photo cards: the intensity bands in watts, and the heart-rate zones.
             "power_bands": [list(b) for b in intensity_bands(self.ftp, self.steady_power())],
             "ftp_bounds_pct": list(FTP_BOUNDS_PCT),
+            "order": order_summary,  # drive order (order.py), None without the seat sensor
             "hr_zones": self.hr_zones,
             "settings": {"start_pct": None if self.ftp else self.settings.start_pct,
                          "max_effort_min": None if self.ftp else self.max_effort_s / 60,
@@ -1386,7 +1417,7 @@ class IntervalCoach:
             "findings": workout_mod.findings(workout_result) + findings(intervals, workout_result)
             + steps.ladder_findings(ladders)
             + easy_findings(self.easy_drift(), self._length_note())
-            + rhythm.rhythm_findings(rh)
+            + rhythm.rhythm_findings(rh) + order_mod.findings(order_summary)
             + length_findings(self._length_note(), self.easy_drift()) + early_late_findings(el, len(intervals))
             + heart_rate_findings(hr, intervals) + steps.wbal_findings(w_bal),
         }
@@ -1532,8 +1563,9 @@ class IntervalCoach:
             # recent ones), and the Easy cue (None while still learning).
             "intensity": self.intensity(statistics.median(stroke_power(r) for r in self.recent))
             if self.recent and self.effort is None else None,
-            "cue": self.easy_cue if self.effort is None else None,
+            "cue": self._with_order(self.easy_cue) if self.effort is None else None,
             "drift": self.live_drift() if self.effort is None else None,  # shown where there is no cue
+            "order": self.order.live(),  # drive order (order.py): {"pct", "ref", "cue"}, or None
             "warming_up": self.warming_up(),
             # What the Easy screen says while there is no cue: learning only when there is no Easy
             # stroke to judge against yet; otherwise it is waiting for Easy strokes after an effort.
@@ -1601,7 +1633,7 @@ class IntervalCoach:
         out["idle"] = (self.strokes_total < READY_STROKES or self.last_time is None
                        or now - self.last_time > IDLE_S)
         if out["idle"] and self.effort is None:
-            out.update({"stroke_curve": [], "intensity": None, "cue": None, "drift": None, "rhythm": None,
+            out.update({"stroke_curve": [], "intensity": None, "cue": None, "drift": None, "rhythm": None, "order": None,
                         "show_summary": False})
         return out
 

@@ -112,6 +112,7 @@
   .zhead .dimmed { color: var(--dim); }
   #rCurveTile { flex: 1; min-height: 120px; }
   #rRhythm { flex: none; width: 100%; height: clamp(20px, 4.5vmin, 40px); display: block; }
+  #rOrder { flex: none; width: 100%; height: clamp(34px, 7vmin, 60px); display: block; }
   .footer.idle { color: var(--dim); }
 
   /* Interval */
@@ -310,6 +311,7 @@
       <div class="bandbar" id="rPowBar" hidden></div>
       <div class="tile curve" id="rCurveTile" hidden><canvas id="rCurve"></canvas><div class="clen" id="rNote"></div></div>
       <canvas id="rRhythm" hidden></canvas>
+      <canvas id="rOrder" hidden></canvas>
       <div class="banner" id="rBanner" hidden><div class="btext"><div class="btitle" id="rBTitle"></div><div class="bsub" id="rBSub"></div></div><div class="badge" id="rBadge" hidden></div></div>
       <div class="bandbar" id="rHrBar" hidden></div>
       <div class="footer" id="rFooter"></div>
@@ -496,7 +498,35 @@ if (!CanvasRenderingContext2D.prototype.roundRect) {  // Safari before 16.4, old
   };
 }
 const CUES = { finish: ["STRONGER FINISH", C.amber], legs: ["EARLIER PUSH", C.amber],
-               length: ["LONGER STROKES", C.amber], transition: ["BETTER TRANSITION", C.amber], good: ["LOOKS GOOD", C.green] };
+               length: ["LONGER STROKES", C.amber], transition: ["BETTER TRANSITION", C.amber],
+               order: ["LEGS FIRST", C.amber], good: ["LOOKS GOOD", C.green] };  // order: the drive order (order.py)
+const ORDER_SUB = "legs, then back, then arms";  // the banner's line with LEGS FIRST
+// The drive-order bar (coach.order: {pct, ref, cue}): the share of the handle's travel done when the legs
+// went flat, lower = legs first; the tick is your reference. No target: the guides give the order, not a number.
+const ORDER_LO = 45, ORDER_HI = 85;
+function plotOrder(g, x, y, w, h, order, wide) {
+  const at = (v) => x + w * (Math.min(Math.max(v, ORDER_LO), ORDER_HI) - ORDER_LO) / (ORDER_HI - ORDER_LO);
+  const th = Math.max(8, Math.round(h * 0.34)), ty = y + h - th - 2, r = th / 2;
+  g.font = `600 ${Math.round(h * 0.34)}px system-ui, sans-serif`; g.textBaseline = "alphabetic";
+  g.fillStyle = C.dim; g.textAlign = "left"; g.fillText("LEGS FIRST", x, ty - 6);
+  g.font = `${Math.round(h * 0.32)}px system-ui, sans-serif`; g.fillStyle = C.fg; g.textAlign = "right";
+  const ref = order.ref != null ? (wide ? ` · your ref ${order.ref} %` : ` · ref ${order.ref} %`) : "";
+  g.fillText(`${order.pct} % by legs flat${ref}`, x + w, ty - 6);
+  g.fillStyle = C.tile; g.beginPath(); g.roundRect(x, ty, w, th, r); g.fill();
+  g.fillStyle = order.cue ? C.amber : C.green; g.beginPath(); g.roundRect(x, ty, Math.max(th, at(order.pct) - x), th, r); g.fill();
+  if (order.ref != null) {
+    const rx = at(order.ref);
+    g.strokeStyle = C.fg; g.lineWidth = 3; g.beginPath(); g.moveTo(rx, ty - 4); g.lineTo(rx, ty + th + 4); g.stroke();
+  }
+}
+function drawOrder(canvas, order) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  plotOrder(g, 2, 0, w - 4, h, order, w > 420);
+}
 const RATING = { good: C.green, ok: C.amber, short: C.red };
 
 const $ = (id) => document.getElementById(id);
@@ -774,9 +804,12 @@ function renderRowing(st) {
   const rhythm = curve && !recovery && rowing ? coach.rhythm : null;  // as the screen: rowing, low rates
   $("rRhythm").hidden = !rhythm;
   if (rhythm) drawRhythm($("rRhythm"), rhythm);
+  const order = curve && !recovery && rowing && coach ? coach.order : null;  // the drive order (seat sensor)
+  $("rOrder").hidden = !order;
+  if (order) drawOrder($("rOrder"), order);
   if (curve && eff) {  // an effort: each stroke over your Easy shape, its band and average, and the cue
     const [text, cueColour] = CUES[eff.cue] || ["…", null];
-    drawCurve($("rCurve"), eff.stroke_curve || eff.curve, eff.steady_curve, cueColour || C.fg, "both", true, eff.stall, forceScale(st));
+    drawCurve($("rCurve"), eff.stroke_curve || eff.curve, eff.steady_curve, eff.cue === "order" ? C.green : cueColour || C.fg, "both", true, eff.stall, forceScale(st));
     const judged = eff.balance !== null && eff.balance !== undefined;
     curveHead("rNote", m, judged && !wkr ? `length ${signed(eff.length_delta_cm, " cm")}` : "");
     const avg = eff.avg_power_w ?? eff.power_w, band = powerNow(st, avg);
@@ -791,11 +824,12 @@ function renderRowing(st) {
     // A slow change over the Easy rowing (coach.drift) is a note in place of LOOKS GOOD, never of a cue.
     const drift = coach.cue === "good" && coach.drift;
     const [text, cueColour] = drift ? [null, null] : CUES[coach.cue] || [null, null];
-    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, cueColour || C.blue, "both", true, null, forceScale(st));
+    drawCurve($("rCurve"), coach.stroke_curve, coach.steady_curve, coach.cue === "order" ? C.green : cueColour || C.blue, "both", true, null, forceScale(st));
     curveHead("rNote", m, "EASY" + (coach.length_delta_cm !== null && coach.length_delta_cm !== undefined
       ? ` · length ${signed(coach.length_delta_cm, " cm")}` : ""));
     const easyBand = powerNow(st, coach.steady_power_w);
-    const note = drift ? coach.drift.replace(/^Easy: /, "").replace(/ than at the start$/, "") : text ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "")
+    const note = drift ? coach.drift.replace(/^Easy: /, "").replace(/ than at the start$/, "") : coach.cue === "order" ? ORDER_SUB
+      : text ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "")
       : coach.waiting || (coach.warming_up ? "warming up" : "learning your Easy stroke");
     banner("EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy, note, drift ? "drift" : null, text, cueColour);
   }
@@ -1409,6 +1443,11 @@ function renderSession(s) {
     const good = iv.filter((i) => i.rating === "good" && !i.legs_late).length;
     stats.push(["INTERVALS", `${iv.length}`, `${good} kept their shape`]);
   }
+  const ord = s.order;  // the drive order (order.py): the row's median, its best stretch, the cue
+  if (ord && ord.median != null && ord.strokes >= 40) stats.push(["LEGS FIRST", `${Math.round(ord.median)} %`,
+    `Easy, by legs flat · best ${ord.best != null ? Math.round(ord.best) + " %" : "–"}` +
+    (ord.reference != null ? ` · ref ${Math.round(ord.reference)} %` : "") +
+    (ord.cue_at_s && ord.cue_at_s.length ? ` · cue ×${ord.cue_at_s.length}` : "")]);
   if (s.heart_rate) stats.push(["HEART RATE", `${s.heart_rate.avg} bpm`, `max ${s.heart_rate.max}` +
     (s.heart_rate.drift_pct !== null && s.heart_rate.drift_pct !== undefined ? ` · drift ${signed(Math.round(s.heart_rate.drift_pct), "%")}` : "")]);
   $("ssStats").innerHTML = stats.map(([l, v, sub]) =>
@@ -1424,6 +1463,7 @@ function renderSession(s) {
       <canvas data-i="${i.index}"></canvas>
       <div class="sub">${i.stroke_rate_spm} spm · ${Math.round(i.length_cm)} cm (${signed(Math.round(i.length_delta_cm), "")}) · peak ${i.peak_n} N</div>
       ${i.peak_spread_pct !== undefined ? `<div class="sub">peak at ${i.peak_at_pct}% ±${Math.round(i.peak_spread_pct)} (steady ${i.steady_peak_at_pct}% ±${Math.round(i.steady_peak_spread_pct)})</div>` : ""}
+      ${i.order ? `<div class="sub">legs first ${Math.round(i.order[0])} → ${Math.round(i.order[1])} % (first → last third)</div>` : ""}
       ${i.hr_peak ? `<div class="sub">♥ ${i.hr_avg ?? "–"} avg · ${i.hr_peak} peak${i.hr_recovery !== null && i.hr_recovery !== undefined ? ` · −${i.hr_recovery} in 1 min after` : ""}</div>` : ""}
       ${flags ? `<div class="flag">${flags}</div>` : ""}</div>`;
   }).join("");
@@ -1606,6 +1646,11 @@ function renderProgress(d) {
     { id: "cRatio", title: "YOUR EASY STROKE · RATIO (SEAT SENSOR)", legend: "recovery ÷ drive; line: about 1:2, the usual aim at low rates",
       opts: { xs, zero: 2, series: [of("rhythm_ratio", { colour: C.fg, line: true })],
               fmt: (v) => `1:${v.toFixed(1)}` } });
+  if (ss.filter((p) => p.order_pct != null).length >= 2) charts.push(
+    { id: "cOrder", title: "LEGS FIRST (SEAT SENSOR)",
+      legend: "how much of the handle's travel was done when your legs went flat (%, the middle of the row's Easy strokes); " +
+              "lower = more of the drive from the legs. Your own measure: no published target",
+      opts: { xs, series: [of("order_pct", { colour: C.green, line: true })], fmt: (v) => `${Math.round(v)}` } });
   if (ss.filter((p) => p.steadiness != null).length >= 2) charts.push(
     { id: "cSteady", title: "STEADINESS IN EASY ROWING (0-100)",
       legend: "100 minus the average change from one stroke's curve to the next (% of its peak); higher = steadier",
@@ -3084,13 +3129,15 @@ function drawPipView() {
     metricsTop([[String(watts), "WATTS", C.fg], rate(),
                 [wk ? wkLeft(wk) : fmtTime(live.elapsed_s), wk ? "LEFT IN STEP" : "TIME", C.fg]], watts);
     hrBottom();
-    const [, curveColour] = CUES[live.cue] || ["", C.fg];
+    const [, curveColour] = live.cue === "order" ? CUES.good : CUES[live.cue] || ["", C.fg];
     const top = TOP_H + 4, cueY = H - (hr ? HR_H : 8) - CUE_H - 4;
-    // the drive:recovery bar, as in Easy rowing, between the curve and the banner
-    const rhythm = rowing ? coach.rhythm : null, RH = 24, curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0);
+    // the drive:recovery bar, as in Easy rowing, between the curve and the banner; under it the drive order
+    const rhythm = rowing ? coach.rhythm : null, RH = 24, order = rowing ? coach.order : null, OH = 36;
+    const curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0) - (order ? OH + 6 : 0);
     box(top, curveH, C.tile);
     plotCurve(g, 10, top, W - 20, curveH, live.stroke_curve || live.curve, live.steady_curve, curveColour, "both", false, 1, live.stall, forceScale(st));
     if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
+    if (order) plotOrder(g, 10, top + curveH + 6 + (rhythm ? RH + 6 : 0), W - 20, OH, order, W > 420);
     const hasLen = live.balance !== null && live.balance !== undefined && live.length_delta_cm !== null && live.length_delta_cm !== undefined;
     // With a workout the step takes the right of the heading, so no length note (no room for both).
     curveHead(hasLen && !wk ? `length ${signed(live.length_delta_cm, " cm")}` : "", C.dim, top, false);
@@ -3137,11 +3184,14 @@ function drawPipView() {
     hrBottom();
     const top = TOP_H + 4, cueY = H - (hr ? HR_H : 8) - CUE_H - 4;
     const rhythm = rowing && !recovering ? coach.rhythm : null, RH = 24;  // the drive:recovery bar, as on the screen
-    const curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0);
+    const order = rowing && !recovering ? coach.order : null, OH = 36;  // the drive order, under it
+    const curveH = cueY - top - 6 - (rhythm ? RH + 6 : 0) - (order ? OH + 6 : 0);
     box(top, curveH, C.tile);
     const driftNow = !recovering && coach.cue === "good" && coach.drift;  // a note, not LOOKS GOOD: the curve blue, as elsewhere
-    plotCurve(g, 10, top, W - 20, curveH, coach.stroke_curve, coach.steady_curve, driftNow ? C.blue : cueColour || C.blue, "both", false, 1, null, forceScale(st));
+    plotCurve(g, 10, top, W - 20, curveH, coach.stroke_curve, coach.steady_curve, driftNow ? C.blue
+      : coach.cue === "order" ? C.green : cueColour || C.blue, "both", false, 1, null, forceScale(st));
     if (rhythm) plotRhythm(g, 10, top + curveH + 6, W - 20, RH, rhythm);
+    if (order) plotOrder(g, 10, top + curveH + 6 + (rhythm ? RH + 6 : 0), W - 20, OH, order, W > 420);
     curveHead(recovering ? "RECOVERY" : "EASY", C.dim, top, true);
     const easyBand = powerNow(st, coach.steady_power_w);
     const drift = !recovering && coach.cue === "good" && coach.drift;  // a slow change: a note in place of LOOKS GOOD
@@ -3149,7 +3199,7 @@ function drawPipView() {
     else if (drift) drawBanner(cueY, "EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy,
                                coach.drift.replace(/^Easy: /, "").replace(/ than at the start$/, ""), C.amber, null, null);
     else drawBanner(cueY, "EASY", easyBand ? easyBand.colour : ZONE_COLOURS.Easy,
-                    cueColour ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "") : label, null,
+                    coach.cue === "order" ? ORDER_SUB : cueColour ? (coach.steady_power_w ? `your Easy ${coach.steady_power_w} W` : "") : label, null,
                     cueColour ? label : null, cueColour);
   } else {
     const pwr = rowing ? powerNow(st, wk && wk.power_w != null ? wk.power_w : m.power_w) : null;
