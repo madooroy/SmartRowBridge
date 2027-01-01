@@ -3546,9 +3546,11 @@ async function suRefresh() {
   const b = d.bridge || {}, u = d.setup || {}, hr = b.heart_rate;
   const tiles = [];
   tiles.push(["THE BRIDGE", [
-    suRow(!b.running ? false : b.stage === "connected" ? true : b.stage === "reconnecting" ? false : null, "SmartRow pulley",
+    // resting: found, then let go while it sleeps (fine); searching: not found yet since the bridge started
+    suRow(!b.running ? false : b.stage === "connected" || b.stage === "resting" ? true : b.stage === "starting" ? null : false, "SmartRow pulley",
       !b.running ? "bridge not running" : b.stage === "connected" ? esc(b.pulley || "found")
-        : b.stage === "resting" || b.stage === "searching" ? "asleep · a pull on the handle wakes it" : esc(b.stage || "starting")),
+        : b.stage === "resting" ? "asleep · a pull on the handle wakes it"
+        : b.stage === "searching" ? "not found yet · pull the handle to wake it" : esc(b.stage || "starting")),
     suRow(b.running ? (b.fitness_app ? true : null) : null, `Peloton or another app (${esc(b.fitness_name || "PiRower")})`,
       b.fitness_app ? "connected" : "not connected now"),
     suRow(b.running ? (b.smartrow_app ? true : null) : null, "SmartRow app", b.smartrow_app ? "connected" : "not connected now"),

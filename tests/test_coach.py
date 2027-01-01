@@ -344,7 +344,8 @@ class FtpReadOnceTest(unittest.TestCase):
                 mock.patch.object(intervals, "read_key", lambda f: "k"), mock.patch.object(bridge.asyncio, "sleep", sleep), \
                 self.assertLogs("smartrow_bridge.bridge"):
             asyncio.run(bridge.Bridge._read_settings(b, "k", True))
-        self.assertEqual(waits, [bridge.FTP_REFUSED_RETRY_S])
+        self.assertEqual(sum(waits), bridge.FTP_REFUSED_RETRY_S)  # an hour, in steps that look at the key file
+        self.assertTrue(all(w <= bridge.KEY_CHECK_S for w in waits))
 
     def test_a_new_key_is_read_without_a_restart(self):
         import asyncio
@@ -377,6 +378,43 @@ class FtpReadOnceTest(unittest.TestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     asyncio.run(bridge.Bridge._ftp_loop(b))
         self.assertEqual(reads, ["key1", "key2"])  # each key once, no restart
+
+    def test_a_new_key_replaces_a_refused_one(self):
+        import asyncio
+        import os
+        import tempfile
+        import types
+        import urllib.error
+        from unittest import mock
+        from smartrow_bridge import bridge, intervals
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "intervals.key")
+            open(key, "w").write("oldkey\n")
+            used, sleeps = [], []
+
+            def settings(k):
+                used.append(k)
+                if k == "oldkey":
+                    raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+                return {"ftp": 190.0, "max_hr": None, "hr_zones": None}
+
+            async def sleep(s):
+                sleeps.append(s)
+                if len(sleeps) == 2:
+                    open(key, "w").write("newkey\n")
+                    os.utime(key, (1e9 + 9, 1e9 + 9))
+                if len(sleeps) > 20:
+                    raise asyncio.CancelledError
+
+            b = types.SimpleNamespace(cfg=types.SimpleNamespace(intervals_key_file=key), coach=IntervalCoach())
+            b._read_settings = lambda k, r: bridge.Bridge._read_settings(b, k, r)
+            with mock.patch.object(intervals, "rowing_settings", settings), \
+                    mock.patch.object(bridge.asyncio, "sleep", sleep), self.assertLogs("smartrow_bridge.bridge"):
+                with self.assertRaises(asyncio.CancelledError):
+                    asyncio.run(bridge.Bridge._ftp_loop(b))
+        self.assertEqual(used[:2], ["oldkey", "newkey"])  # the new key, within a minute, not an hour
+        self.assertEqual(b.coach.ftp, 190.0)
+        self.assertLessEqual(sum(sleeps[:2]), 2 * bridge.KEY_CHECK_S)
 
     def test_rowing_settings_from_intervals_icu(self):
         from unittest import mock

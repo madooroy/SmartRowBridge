@@ -634,13 +634,17 @@ class Bridge:
                 mtime = None
             key = intervals.read_key(self.cfg.intervals_key_file) if mtime is not None else None
             if key and mtime != seen:
+                seen = mtime
                 await self._read_settings(key, read_ftp)
-            seen = mtime if key else None
+                continue  # at once: the key may have changed while it was being read
+            if not key:
+                seen = None
             await asyncio.sleep(KEY_CHECK_S)
 
     async def _read_settings(self, key: str, read_ftp: bool) -> None:
         """One read of the rowing settings; until the network is up (or intervals.icu answers) it
-        tries again every few minutes."""
+        tries again every few minutes, or hourly if the key is refused. If the key is changed or
+        removed meanwhile it gives up on this one at once (the loop then reads the new one)."""
         from . import intervals
         warned = False
         while True:
@@ -654,7 +658,13 @@ class Bridge:
                     log.warning("Could not read the rowing FTP from intervals.icu (trying again every %d s): %s",
                                 wait, intervals.describe_error(exc))
                     warned = True
-                await asyncio.sleep(wait)
+                waited = 0.0
+                while waited < wait:  # waiting, but not on a key that has since been replaced
+                    step = min(KEY_CHECK_S, wait - waited)
+                    await asyncio.sleep(step)
+                    waited += step
+                    if intervals.read_key(self.cfg.intervals_key_file) != key:
+                        return
                 continue
             if settings.get("w_prime") and self.cfg.coach_w_prime.strip() == "":
                 now = self.coach.set_ftp(None, settings["w_prime"])
