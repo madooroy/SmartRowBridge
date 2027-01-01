@@ -4,8 +4,10 @@
 [Unit]
 Description=SmartRow bridge Set up (asked for from the web page)
 After=network-online.target
-# Quick answers (Test, Remove) can come several a minute: no start limit to trip.
-StartLimitIntervalSec=0
+# Quick answers (Test, Remove) can come several a minute (the page allows one every 2 s): a limit
+# above that, so a helper that can't even start stops instead of starting again and again.
+StartLimitIntervalSec=60
+StartLimitBurst=40
 
 [Service]
 Type=oneshot

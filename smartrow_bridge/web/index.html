@@ -3546,18 +3546,23 @@ async function suRefresh() {
   const b = d.bridge || {}, u = d.setup || {}, hr = b.heart_rate;
   const tiles = [];
   tiles.push(["THE BRIDGE", [
-    suRow(b.running ? (b.stage === "connected" ? true : false) : false, "SmartRow pulley",
-      !b.running ? "bridge not running" : b.stage === "connected" ? esc(b.pulley || "found") : esc(b.stage || "searching")),
+    suRow(!b.running ? false : b.stage === "connected" ? true : b.stage === "reconnecting" ? false : null, "SmartRow pulley",
+      !b.running ? "bridge not running" : b.stage === "connected" ? esc(b.pulley || "found")
+        : b.stage === "resting" || b.stage === "searching" ? "asleep · a pull on the handle wakes it" : esc(b.stage || "starting")),
     suRow(b.running ? (b.fitness_app ? true : null) : null, `Peloton or another app (${esc(b.fitness_name || "PiRower")})`,
       b.fitness_app ? "connected" : "not connected now"),
     suRow(b.running ? (b.smartrow_app ? true : null) : null, "SmartRow app", b.smartrow_app ? "connected" : "not connected now"),
     suRow(hr ? (hr.connected ? true : false) : null, "Heart rate strap",
       hr ? (hr.connected ? esc(hr.name || "connected") : "not seen · put it on") : "off (SRB_HEART_RATE)"),
   ]]);
+  const uploadsOff = b.running && u.uploads_on === false;
   tiles.push(["UPLOADS AND COACH", [
     suRow(u.coach ? true : null, "Coach", u.coach ? "on" : b.running ? "off (SRB_COACH=1)" : "–"),
-    suRow(u.intervals ? true : null, "intervals.icu", u.intervals ? "connected" : "not connected · below"),
-    suRow(u.strava ? true : null, "Strava", u.strava ? "connected" : "not connected · below"),
+    suRow(u.intervals ? (uploadsOff || u.intervals_upload === "off" ? false : true) : null, "intervals.icu",
+      !u.intervals ? "not connected · below" : uploadsOff ? "connected, but sessions aren't saved (SRB_SESSION_DIR=off, or the coach off)"
+        : u.intervals_upload === "off" ? "connected, uploads off (SRB_INTERVALS_UPLOAD)" : u.intervals_upload === "note" ? "connected · as a calendar note" : "connected"),
+    suRow(u.strava ? (uploadsOff ? false : true) : null, "Strava",
+      !u.strava ? "not connected · below" : uploadsOff ? "connected, but sessions aren't saved (SRB_SESSION_DIR=off, or the coach off)" : "connected"),
     suRow(u.ftp ? true : null, "FTP", u.ftp ? `${u.ftp} W · ${esc(u.ftp_from || "")}` : "none yet: efforts by your Easy power"),
   ]]);
   const seat = u.seat;
@@ -3572,7 +3577,7 @@ async function suRefresh() {
     (d.setup_helper ? "" : `<div class="tile warn">Connecting from this page needs the newer service files: update the Pi (Update, or sudo bash install.sh).</div>`);
   suTiles(u, !!d.setup_helper);
   const pct = u.bands_pct || [44, 72, 88, 116];
-  const cols = ["#888", C.blue, C.green, C.amber, C.red], widths = [pct[0], pct[1] - pct[0], pct[2] - pct[1], pct[3] - pct[2], 24];
+  const cols = ["Recovery", "Easy", "Moderate", "Challenging", "Max"].map((z) => ZONE_COLOURS[z]), widths = [pct[0], pct[1] - pct[0], pct[2] - pct[1], pct[3] - pct[2], 24];
   $("suFtp").innerHTML = (u.ftp ? suRow(true, "FTP", `${u.ftp} W · from ${esc(u.ftp_from || "")}`) : suRow(null, "FTP", "none yet")) +
     `<div style="display:flex;gap:3px;margin:8px 0 2px">${widths.map((w, i) => `<div style="flex:${w};height:10px;border-radius:3px;background:${cols[i]}"></div>`).join("")}</div>` +
     // the watt edges under the bar, each at its own edge (with an FTP); else the % edges
@@ -3691,7 +3696,8 @@ setInterval(() => {
 let pageCommit = null;
 const RELOAD_CHECK_MS = 60000;
 setInterval(async () => {
-  const busy = () => isRowing(state) || updPolling !== null || endMode || endSent || endBusy;
+  const busy = () => isRowing(state) || updPolling !== null || endMode || endSent || endBusy
+    || $("setup").classList.contains("on") || suBusy;  // not in the middle of Set up
   if (busy() || document.visibilityState !== "visible") return;
   try {
     const r = await fetch("/update.json", { cache: "no-store" });

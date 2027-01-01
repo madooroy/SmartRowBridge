@@ -940,8 +940,8 @@ page, so no SSH is needed for those:
   tick, a "!" or an empty circle and a word on what's missing; and the Pi: temperature, Wi-Fi, SD card,
   last upload, version, time since start.
 - **intervals.icu:** paste the API key (intervals.icu, Settings, Developer settings) and tap Connect. It is
-  checked with intervals.icu first and saved only if it works; the bridge then restarts to read your
-  rowing FTP, unless a row is under way.
+  checked with intervals.icu first and saved only if it works. The bridge notices a new key by itself
+  within half a minute and reads your rowing FTP (from the next row, if you're rowing): nothing restarts.
 - **Strava:** your own Strava API app's Client ID and Secret (as for `tools/setup_strava.sh`), Sign in with
   Strava, tick both boxes and Authorize, then paste the address the browser lands on (a "localhost" page
   that won't load: that's expected). Then turn off the SmartRow app's own Strava link.

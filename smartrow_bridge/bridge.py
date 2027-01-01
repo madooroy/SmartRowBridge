@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 SAVED_SHOW_S = 300.0  # after a row is saved and uploaded, the page offers Drills and Discard this long
 SAVED_MAX_S = 1800.0  # ... and never longer than this after it was saved (uploads stuck: offline)
 SETUP_CHECK_S = 10.0  # how often the Set up checklist looks whether an intervals.icu key or Strava sign-in is saved
+KEY_CHECK_S = 30.0  # how often the FTP loop looks whether the intervals.icu key file changed
 READ_AHEAD_CHECK_S = 30.0  # between rows, how often the saved sessions are checked for changes
 
 
@@ -619,16 +620,28 @@ class Bridge:
             self._status_now.clear()
 
     async def _ftp_loop(self, read_ftp: bool = True) -> None:
-        """Read the rowing sport settings from intervals.icu (when set up) once, at start: the FTP
-        (unless SRB_COACH_FTP is set) and the heart-rate zones (for the photo cards' shading).
-
-        It changes rarely, so one read per start is enough; the Pi is usually switched on for each
-        row. Until the network is up (or intervals.icu answers) it tries again every few minutes.
-        """
+        """Read the rowing sport settings from intervals.icu (when set up): the FTP (unless
+        SRB_COACH_FTP is set) and the heart-rate zones (for the photo cards' shading). Once at start,
+        and again whenever the key file changes (Set up on the web page, or tools/setup_intervals.sh),
+        looked at every KEY_CHECK_S: no restart needed. A new FTP waits for the next session if a row
+        is under way (coach.set_ftp)."""
         from . import intervals
-        key = intervals.read_key(self.cfg.intervals_key_file)
-        if not key:
-            return
+        seen = None
+        while True:
+            try:
+                mtime = os.stat(self.cfg.intervals_key_file).st_mtime
+            except OSError:
+                mtime = None
+            key = intervals.read_key(self.cfg.intervals_key_file) if mtime is not None else None
+            if key and mtime != seen:
+                await self._read_settings(key, read_ftp)
+            seen = mtime if key else None
+            await asyncio.sleep(KEY_CHECK_S)
+
+    async def _read_settings(self, key: str, read_ftp: bool) -> None:
+        """One read of the rowing settings; until the network is up (or intervals.icu answers) it
+        tries again every few minutes."""
+        from . import intervals
         warned = False
         while True:
             try:

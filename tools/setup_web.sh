@@ -43,6 +43,7 @@ install -m 644 deploy/smartrow-setup.service /etc/systemd/system/smartrow-setup.
 install -m 644 deploy/smartrow-setup.path /etc/systemd/system/smartrow-setup.path
 systemctl daemon-reload
 systemctl enable smartrow-web.service >/dev/null 2>&1
+systemctl reset-failed smartrow-setup.path smartrow-setup.service >/dev/null 2>&1 || true
 systemctl enable --now smartrow-setup.path >/dev/null 2>&1
 systemctl restart smartrow-web.service
 echo "   enabled and started (with Set up)"

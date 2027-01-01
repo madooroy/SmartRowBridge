@@ -32,7 +32,6 @@ STATE_DIR = os.environ.get("STATE_DIRECTORY", "").split(":")[0] or os.environ.ge
     "SRB_WEB_STATE", "/var/lib/smartrow-bridge-web")
 REQUEST_DIR = os.environ.get("SRB_SETUP_DIR", "/run/smartrow-bridge-web")
 REQUEST_FILE = "setup-request.json"  # the root helper's path unit watches for it
-RESULT_FILE = "setup-result.json"
 
 COOKIE = "srb_setup"
 SIGNED_IN_DAYS = 180
@@ -258,7 +257,9 @@ def hand_over(request: dict, directory: str | None = None) -> str:
 def result(rid: str, directory: str | None = None) -> dict | None:
     """The helper's answer to request rid, or None while it works on it."""
     try:
-        data = json.loads((Path(directory or REQUEST_DIR) / RESULT_FILE).read_text(encoding="utf-8"))
+        if not re.fullmatch(r"[0-9a-f]{16}", rid or ""):
+            return None
+        data = json.loads((Path(directory or REQUEST_DIR) / f"setup-result-{rid}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) and data.get("id") == rid else None

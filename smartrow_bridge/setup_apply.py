@@ -5,14 +5,14 @@
 
 The web page runs as its own unprivileged user and can't write /etc/smartrow-bridge. It leaves a
 request in /run/smartrow-bridge-web/setup-request.json (web/setup.py; readable by that user and root
-only); this reads it, deletes it at once, does what it asks, and writes setup-result.json beside it:
-{"id", "ok", "message", and for strava_start "url"}. Never a key or secret in the answer or the log.
+only); this reads it, deletes it at once, does what it asks, and answers beside it,
+in setup-result-<id>.json: {"id", "ok", "message", and for strava_start "url"}. Never a key or secret in the answer or the log.
 
 Actions: intervals_set (key: checked with intervals.icu, saved only if it works), intervals_test,
 intervals_remove; strava_start (client_id, client_secret: kept in a root-only pending file; answers
 the sign-in link), strava_finish (url: the address the browser landed on after Authorize), strava_test,
-strava_remove. A new intervals.icu key restarts the bridge (it reads the FTP at start) unless a row is
-under way; then the FTP comes at the next start.
+strava_remove. The bridge notices a new intervals.icu key by itself within half a minute and reads the
+FTP and heart-rate zones (from the next row, if one is under way): nothing is restarted.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import stat
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -33,7 +32,8 @@ from . import status as status_file
 log = logging.getLogger("smartrow_bridge.setup")
 
 REQUEST_DIR = os.environ.get("SRB_SETUP_DIR", "/run/smartrow-bridge-web")
-REQUEST_FILE, RESULT_FILE = "setup-request.json", "setup-result.json"
+REQUEST_FILE = "setup-request.json"
+RESULT_KEEP_S = 600
 PENDING_FILE = "/etc/smartrow-bridge/strava.pending.json"
 MAX_BYTES = 16384
 MAX_AGE_S = 120  # an older request is thrown away (the page has given up on it)
@@ -82,8 +82,17 @@ def take(directory: str | None = None) -> dict | None:
 
 
 def answer(rid: str, ok: bool, message: str, directory: str | None = None, **more) -> None:
-    target = Path(directory or REQUEST_DIR) / RESULT_FILE
-    tmp = target.with_name(f".{RESULT_FILE}.tmp")
+    """The answer, in a file of its own (setup-result-<id>.json), so two pages asking at once each get
+    theirs; answers older than RESULT_KEEP_S are cleared away."""
+    folder = Path(directory or REQUEST_DIR)
+    for old in folder.glob("setup-result-*.json"):
+        try:
+            if time.time() - old.lstat().st_mtime > RESULT_KEEP_S:
+                old.unlink()
+        except OSError:
+            pass
+    target = folder / f"setup-result-{rid}.json"
+    tmp = target.with_name(f".{target.name}.tmp")
     try:
         tmp.unlink()
     except OSError:
@@ -104,26 +113,6 @@ def _save_text(path: str, text: str) -> None:
     os.replace(tmp, target)
 
 
-def _rowing(status_path: str) -> bool:
-    """A row is under way, or just stopped and not yet saved: don't restart the bridge."""
-    st = status_file.read(status_path) or {}
-    if not st or time.time() - float(st.get("time", 0)) > 30:
-        return False  # the bridge isn't writing its status: nothing to interrupt
-    coach = st.get("coach") or {}
-    return bool(st.get("rowing")) or bool(coach.get("session_strokes")) and not st.get("saved")
-
-
-def _restart_bridge(status_path: str) -> str:
-    if _rowing(status_path):
-        return " The FTP and heart-rate zones come at the bridge's next start (a row is under way)."
-    try:
-        subprocess.run(["systemctl", "try-restart", "smartrow-bridge.service"], timeout=60, check=False)
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.warning("Bridge not restarted: %s", exc)
-        return " Restart the bridge to read the FTP."
-    return " The bridge restarted to read the FTP and heart-rate zones."
-
-
 def do(request: dict, key_file: str, strava_file: str, status_path: str, pending_file: str | None = None) -> dict:
     pending_file = pending_file or PENDING_FILE
     """(ok, message, more) for one request, as a dict for answer()."""
@@ -138,7 +127,8 @@ def do(request: dict, key_file: str, strava_file: str, status_path: str, pending
             return {"ok": False, "message": "Not saved: " + intervals.describe_error(exc)}
         _save_text(key_file, key + "\n")
         log.info("intervals.icu key saved from the web page")
-        return {"ok": True, "message": f"Connected as {name}." + _restart_bridge(status_path)}
+        return {"ok": True, "message": f"Connected as {name}. The coach reads your rowing FTP within a minute "
+                                       "(from the next row, if you're rowing)."}
     if action == "intervals_test":
         key = intervals.read_key(key_file)
         if not key:

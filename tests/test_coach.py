@@ -316,7 +316,7 @@ class FtpReadOnceTest(unittest.TestCase):
         b = types.SimpleNamespace(cfg=types.SimpleNamespace(intervals_key_file="x"), coach=IntervalCoach())
         with mock.patch.object(intervals, "rowing_settings", fake), mock.patch.object(intervals, "read_key", lambda f: "k"), \
                 mock.patch.object(bridge, "FTP_RETRY_S", 0.01), self.assertLogs("smartrow_bridge.bridge"):
-            asyncio.run(bridge.Bridge._ftp_loop(b))  # returns once it has an answer
+            asyncio.run(bridge.Bridge._read_settings(b, "k", True))  # returns once it has an answer
         self.assertEqual((len(calls), b.coach.ftp), (2, 185.0))
         self.assertEqual(b.coach.hr_zones, {**zones, "max_hr": 185})
         self.assertEqual(b.coach.session_summary()["hr_zones"]["tops"][-1], 185)
@@ -343,8 +343,40 @@ class FtpReadOnceTest(unittest.TestCase):
         with mock.patch.object(intervals, "rowing_settings", fake), \
                 mock.patch.object(intervals, "read_key", lambda f: "k"), mock.patch.object(bridge.asyncio, "sleep", sleep), \
                 self.assertLogs("smartrow_bridge.bridge"):
-            asyncio.run(bridge.Bridge._ftp_loop(b))
+            asyncio.run(bridge.Bridge._read_settings(b, "k", True))
         self.assertEqual(waits, [bridge.FTP_REFUSED_RETRY_S])
+
+    def test_a_new_key_is_read_without_a_restart(self):
+        import asyncio
+        import os
+        import tempfile
+        import types
+        from unittest import mock
+        from smartrow_bridge import bridge
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "intervals.key")
+            b = types.SimpleNamespace(cfg=types.SimpleNamespace(intervals_key_file=key))
+            reads, ticks = [], []
+
+            async def read(self_, k, read_ftp):
+                reads.append(k)
+
+            async def sleep(s):
+                ticks.append(s)
+                n = len(ticks)
+                if n == 1:
+                    open(key, "w").write("key1\n")  # Set up saves a key
+                elif n == 3:
+                    open(key, "w").write("key2\n")
+                    os.utime(key, (1e9 + 5, 1e9 + 5))  # a different key (a new time)
+                elif n == 5:
+                    raise asyncio.CancelledError
+
+            b._read_settings = lambda k, r: read(b, k, r)
+            with mock.patch.object(bridge.asyncio, "sleep", sleep):
+                with self.assertRaises(asyncio.CancelledError):
+                    asyncio.run(bridge.Bridge._ftp_loop(b))
+        self.assertEqual(reads, ["key1", "key2"])  # each key once, no restart
 
     def test_rowing_settings_from_intervals_icu(self):
         from unittest import mock
@@ -372,7 +404,7 @@ class FtpReadOnceTest(unittest.TestCase):
         answer = {"ftp": 185.0, "max_hr": None, "hr_zones": {"tops": [140, 160], "names": []}}
         with mock.patch.object(intervals, "rowing_settings", lambda k: answer), \
                 mock.patch.object(intervals, "read_key", lambda f: "k"), self.assertLogs("smartrow_bridge.bridge"):
-            asyncio.run(bridge.Bridge._ftp_loop(b, read_ftp=False))
+            asyncio.run(bridge.Bridge._read_settings(b, "k", False))
         self.assertEqual((b.coach.ftp, b.coach.hr_zones["tops"]), (170, [140, 160]))  # the FTP set here stays
 
 

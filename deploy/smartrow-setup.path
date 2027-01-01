@@ -2,7 +2,6 @@
 # smartrow-setup.service, the root helper that saves keys and answers (smartrow_bridge/setup_apply.py).
 [Unit]
 Description=Watch for a Set up request from the web page
-StartLimitIntervalSec=0
 
 [Path]
 PathExists=/run/smartrow-bridge-web/setup-request.json

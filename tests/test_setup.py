@@ -158,8 +158,10 @@ class ApplyTest(Dirs):
         self.status = str(Path(self.tmp.name, "status.json"))
 
     def do(self, **req):
-        with mock.patch.object(setup_apply, "_restart_bridge", return_value=""):
-            return setup_apply.do(req, self.key, self.strava, self.status, self.pending)
+        with mock.patch("subprocess.run") as run:  # nothing is restarted: the bridge notices the key itself
+            out = setup_apply.do(req, self.key, self.strava, self.status, self.pending)
+        run.assert_not_called()
+        return out
 
     def test_intervals_key_saved_only_when_it_works(self):
         self.assertFalse(self.do(action="intervals_set", key="no!")["ok"])
@@ -201,19 +203,6 @@ class ApplyTest(Dirs):
 
     def test_finish_without_start(self):
         self.assertFalse(self.do(action="strava_finish", url="http://localhost/?code=abcdef123456")["ok"])
-
-    def test_no_restart_while_rowing(self):
-        status.write(self.status, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
-                                               RowingMetrics(), rowing=True))
-        with mock.patch("subprocess.run") as run:
-            msg = setup_apply._restart_bridge(self.status)
-        run.assert_not_called()
-        self.assertIn("next start", msg)
-        status.write(self.status, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
-                                               RowingMetrics(), rowing=False))
-        with mock.patch("subprocess.run") as run:
-            setup_apply._restart_bridge(self.status)
-        run.assert_called_once()
 
 
 class RoutesTest(Dirs):
@@ -292,6 +281,18 @@ class RoutesTest(Dirs):
         status.write(self.path, status.build(status.CONNECTED, "SmartRow", True, False, None, "PiRower",
                                              RowingMetrics(), rowing=False,
                                              setup={"coach": True, "intervals": True, "strava": False}))
+        # a key through the whole path: page -> helper -> answer; it never comes back
+        rid = self.call("/setup/action", {"action": "intervals_set", "key": "SECRETKEY123456"})[1]["id"]
+        key_file, strava_file = str(Path(self.tmp.name, "intervals.key")), str(Path(self.tmp.name, "strava.json"))
+        req = setup_apply.take()
+        with mock.patch("smartrow_bridge.intervals.athlete_name", return_value="Marc"):
+            out = setup_apply.do(req, key_file, strava_file, self.path)
+        setup_apply.write_state(key_file, strava_file)
+        setup_apply.answer(rid, out.pop("ok"), out.pop("message"), **out)
+        self.assertEqual(Path(key_file).read_text().strip(), "SECRETKEY123456")
+        raw = json.dumps([self.call(f"/setup/result.json?id={rid}")[1], self.call("/setup.json")[1],
+                          self.call("/setup/state.json")[1]])
+        self.assertNotIn("SECRETKEY", raw)
         body = self.call("/setup.json")[1]
         self.assertEqual(body["setup"]["intervals"], True)
         self.assertTrue(body["bridge"]["running"])
