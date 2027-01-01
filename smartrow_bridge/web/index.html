@@ -3594,7 +3594,8 @@ async function suRefresh() {
   const up = pi.up_s == null ? "–" : pi.up_s >= 86400 ? `${Math.floor(pi.up_s / 86400)} days` : `${Math.floor(pi.up_s / 3600)} h`;
   const cell = (k, v, cls = "") => `<div><div class="label">${k}</div><div class="v ${cls}">${v}</div></div>`;
   $("suPi").innerHTML = [
-    cell("TEMPERATURE", pi.temp_c == null ? "–" : `${pi.temp_c} °C`, pi.temp_c >= 75 ? "bad" : pi.temp_c >= 65 ? "warn" : ""),
+    cell("TEMPERATURE", pi.temp_c == null ? "–" : `${pi.temp_c} °C <span style="font-weight:400;color:var(--dim)">· ${Math.round(pi.temp_c * 9 / 5 + 32)} °F</span>`,
+      pi.temp_c >= 75 ? "bad" : pi.temp_c >= 65 ? "warn" : ""),
     cell("WI-FI", pi.wifi ? esc(pi.wifi.level) : "–", pi.wifi ? { good: "ok", fair: "warn", weak: "bad" }[pi.wifi.level] || "" : ""),
     cell("SD CARD", pi.disk_free_pct == null ? "–" : `${pi.disk_free_pct}% free`, pi.disk_free_pct != null && pi.disk_free_pct < 10 ? "bad" : ""),
     cell("LAST UPLOAD", last ? new Date(last.at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "–"),
