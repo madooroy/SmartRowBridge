@@ -1123,7 +1123,7 @@ class IntervalCoach:
             # hide the efforts after it, a little more with each one.
             self._warm_up_hold(s)
             return
-        self.warm_hold = []
+        # (An Easy stroke here and there doesn't end a hold: rowing at Easy for a while does, by the gap.)
         self._take_easy(s)
 
     def _warm_up_hold(self, s: StrokeCurve) -> None:

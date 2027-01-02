@@ -516,6 +516,19 @@ class WarmUpHoldTest(unittest.TestCase):
         r = self.coach_row(*steps)
         self.assertEqual(len(r.coach.intervals), 3)
 
+    def test_a_stray_easy_stroke_doesnt_end_the_hold(self):
+        # A noisy pulley: +23 W with a few watts of scatter puts a stroke under Easy + 15 W now and then.
+        import random
+        from smartrow_bridge.coach import IntervalCoach
+        for seed in (6, 7, 8, 11, 12):  # rows where such a stroke used to restart the hold every time
+            random.seed(seed)
+            r = Rower()
+            r.coach = IntervalCoach(ftp=250)
+            for n, w in ((100, 100), (105, 123)):
+                for _ in range(n):
+                    r.row(1, w + random.gauss(0, 4))
+            self.assertGreaterEqual(r.coach.steady_power(), 118, seed)
+
     def test_with_noise(self):
         import random
         from smartrow_bridge.coach import IntervalCoach
