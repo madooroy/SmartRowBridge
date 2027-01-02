@@ -446,6 +446,71 @@ class FtpReadOnceTest(unittest.TestCase):
         self.assertEqual((b.coach.ftp, b.coach.hr_zones["tops"]), (170, [140, 160]))  # the FTP set here stays
 
 
+class WarmUpHoldTest(unittest.TestCase):
+    """A slow warm-up then the row's real pace (coach._warm_up_hold, Oarlink #14)."""
+
+    def coach_row(self, *steps, ftp=250):  # Moderate from 180 W: room for a held 118 W
+        from smartrow_bridge.coach import IntervalCoach
+        r = Rower()
+        r.coach = IntervalCoach(ftp=ftp)
+        for n, w, *c in steps:
+            r.row(n, w, c[0] if c else STEADY, 119 if c else 115)
+        return r
+
+    def test_a_slow_warm_up_doesnt_stay_the_easy_reference(self):
+        r = self.coach_row((100, 90), (400, 110), ftp=200)
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 110)
+        self.assertEqual(r.coach.intervals, [])
+
+    def test_short_light_pushes_still_dont_count(self):
+        steps = [(120, 100)] + [(20, 120), (40, 100)] * 4  # about a minute each
+        r = self.coach_row(*steps)
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
+
+    def test_only_in_the_warm_up(self):
+        r = self.coach_row((250, 100), (100, 118))  # 12 minutes in: a light push, as before
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
+
+    def test_not_after_an_effort(self):
+        r = self.coach_row((100, 100), (21, 200, FULL), (40, 100), (50, 118))
+        self.assertEqual(len(r.coach.intervals), 1)
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
+
+    def test_a_pause_starts_it_again(self):
+        from smartrow_bridge.coach import IntervalCoach
+        r = Rower()
+        r.coach = IntervalCoach(ftp=250)
+        r.row(100, 100)
+        r.row(25, 118)  # 75 s
+        r.t += 20  # a pause
+        r.row(25, 118)  # another 75 s: never two minutes in one go
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
+
+    def test_easy_strokes_start_it_again(self):
+        r = self.coach_row((100, 100), (25, 118), (8, 100), (25, 118))
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
+
+    def test_never_near_moderate_and_the_efforts_after_still_count(self):
+        # FTP 200: Moderate from 144 W. Holds at 127 and 138 are too near (Easy + 2 x 15 W over it).
+        for hold in (127, 138):
+            steps = [(120, 100), (50, hold), (45, 140)] + [(21, 150, FULL), (42, 100)] * 3
+            r = self.coach_row(*steps, ftp=200)
+            self.assertEqual(len(r.coach.intervals), 3, hold)
+            self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100, hold)
+
+    def test_a_held_light_push_in_the_warm_up_is_the_easy(self):
+        r = self.coach_row((100, 100), (50, 118))  # the control for the tests around it
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 118)
+
+    def test_only_once(self):
+        r = self.coach_row((100, 90), (45, 112), (45, 135))  # two steps up in the warm-up: only the first
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 112)
+
+    def test_cool_down_never_becomes_easy(self):
+        r = self.coach_row((300, 110), (63, 75))
+        self.assertEqual(r.coach.session_summary()["steady_power_w"], 110)
+
+
 class IntensityTest(unittest.TestCase):
     def test_challenging_judged_against_its_usual_shape(self):
         """A 10 % lighter finish is usual at Challenging, so it reads as on target (+3 %); the same

@@ -118,6 +118,9 @@ LEAD_GAP_S, LEAD_STROKES = 30.0, 10  # a few pulls, then a pause this long: the 
 # LENGTH_ADOPT_ROWS rows running, within LENGTH_SAME_CM of each other, is a deliberate change (less
 # layback, Nov 2026): that length becomes the reference.
 FRESH_FROM_S, FRESH_TO_S = 120.0, 480.0
+# A slow warm-up then the row's real pace (coach._warm_up_hold, from Oarlink #14): in the first
+# WARM_HOLD_WINDOW_S, a light push held WARM_HOLD_S without a pause over WARM_HOLD_GAP_S is the real Easy.
+WARM_HOLD_WINDOW_S, WARM_HOLD_S, WARM_HOLD_GAP_S = 600.0, 120.0, 15.0
 # Too few by FRESH_TO_S (efforts early in the row take their strokes, and the strokes just after them):
 # keep collecting until there are FRESH_MIN, up to FRESH_LATEST_S. (Oct 29: a 15-minute row with
 # three early efforts had none at 8 minutes, and a 45-minute class had 61, one over.)
@@ -867,6 +870,8 @@ class IntervalCoach:
             else:  # it belonged to the session that just ended
                 self.workout = None
         self.steady: deque[StrokeCurve] = deque(maxlen=STEADY_WINDOW)
+        self.warm_hold: list[StrokeCurve] = []  # a light push in the warm-up, waiting (_warm_up_hold)
+        self.warm_hold_done = False
         # The same, without the warm-up (its shorter strokes look like a stronger finish): what
         # efforts are judged against once there are SHAPE_MIN of them.
         self.shape: deque[StrokeCurve] = deque(maxlen=STEADY_WINDOW)
@@ -1112,7 +1117,37 @@ class IntervalCoach:
             # With an FTP: clearly over Easy rowing but short of Moderate (an effort's start) is a light
             # push, not Easy rowing. Learned, it would raise the bar (the start is Easy + 15 W too) and
             # hide the efforts after it, a little more with each one.
+            self._warm_up_hold(s)
             return
+        self.warm_hold = []
+        self._take_easy(s)
+
+    def _warm_up_hold(self, s: StrokeCurve) -> None:
+        """A slow warm-up, then the row's real pace (Oarlink #14): in the first WARM_HOLD_WINDOW_S of a
+        row, before any effort, a light push held for WARM_HOLD_S without a pause is the real Easy, so
+        the warm-up doesn't stay the reference for the whole row. Only once, and only well short of
+        Moderate (the new Easy plus twice the start margin at most the Moderate line), so the efforts
+        after it still start where they did. Anything else stays as before: a light push, not learned."""
+        if self.warm_hold_done or self.intervals or self.effort is not None \
+                or s.time - self.first_time > WARM_HOLD_WINDOW_S:
+            self.warm_hold = []
+            return
+        if self.warm_hold and s.time - self.warm_hold[-1].time > WARM_HOLD_GAP_S:
+            self.warm_hold = []  # a pause: it starts again
+        self.warm_hold.append(s)
+        if s.time - self.warm_hold[0].time < WARM_HOLD_S:
+            return
+        new_easy = statistics.median(stroke_power(p) for p in self.warm_hold[-POWER_RECENT:])
+        if new_easy + 2 * self.settings.start_min_w > self.ftp * FTP_BOUNDS_PCT[1] / 100:
+            return  # too near Moderate: not taken (it stays a light push, as before)
+        held, self.warm_hold, self.warm_hold_done = self.warm_hold, [], True
+        log.info("Warm-up over: Easy from %.0f W to about %.0f W (held %d s)", self.steady_power(), new_easy,
+                 held[-1].time - held[0].time)
+        for p in held:
+            self._take_easy(p)
+
+    def _take_easy(self, s: StrokeCurve) -> None:
+        """One stroke of Easy rowing into the reference, the fresh strokes and the Easy cue."""
         self.steady.append(s)
         elapsed = s.time - self.first_time
         if elapsed >= FRESH_FROM_S:
