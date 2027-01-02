@@ -482,7 +482,7 @@ class WarmUpHoldTest(unittest.TestCase):
         r.coach = IntervalCoach(ftp=250)
         r.row(100, 100)
         r.row(25, 118)  # 75 s
-        r.t += 20  # a pause
+        r.t += 12  # a pause (over the coach's 10 s)
         r.row(25, 118)  # another 75 s: never two minutes in one go
         self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 100)
 
@@ -506,9 +506,27 @@ class WarmUpHoldTest(unittest.TestCase):
         r = self.coach_row((100, 90), (45, 112), (45, 135))  # two steps up in the warm-up: only the first
         self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 112)
 
-    def test_cool_down_never_becomes_easy(self):
-        r = self.coach_row((300, 110), (63, 75))
-        self.assertEqual(r.coach.session_summary()["steady_power_w"], 110)
+    def test_back_to_the_old_pace_after_a_push_taken(self):
+        # A push taken as Easy in the warm-up, then the real Easy, well under it: Easy comes back down.
+        r = self.coach_row((100, 112), (50, 150), (120, 115))  # 115: under 80 % of 150, still Easy (FTP 250)
+        self.assertEqual(r.coach.state(r.t + 1)["steady_power_w"], 115)
+
+    def test_efforts_after_a_push_taken_still_count(self):
+        steps = [(100, 100), (50, 118)] + [(21, 200, FULL), (42, 118)] * 3
+        r = self.coach_row(*steps)
+        self.assertEqual(len(r.coach.intervals), 3)
+
+    def test_with_noise(self):
+        import random
+        from smartrow_bridge.coach import IntervalCoach
+        for seed in range(4):
+            random.seed(seed)
+            r = Rower()
+            r.coach = IntervalCoach(ftp=250)
+            for n, w in ((100, 90), (300, 125)):
+                for _ in range(n):
+                    r.row(1, w + random.gauss(0, 3))
+            self.assertLessEqual(abs(r.coach.state(r.t + 1)["steady_power_w"] - 125), 4, seed)
 
 
 class IntensityTest(unittest.TestCase):

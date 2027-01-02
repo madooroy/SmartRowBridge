@@ -120,7 +120,7 @@ LEAD_GAP_S, LEAD_STROKES = 30.0, 10  # a few pulls, then a pause this long: the 
 FRESH_FROM_S, FRESH_TO_S = 120.0, 480.0
 # A slow warm-up then the row's real pace (coach._warm_up_hold, from Oarlink #14): in the first
 # WARM_HOLD_WINDOW_S, a light push held WARM_HOLD_S without a pause over WARM_HOLD_GAP_S is the real Easy.
-WARM_HOLD_WINDOW_S, WARM_HOLD_S, WARM_HOLD_GAP_S = 600.0, 120.0, 15.0
+WARM_HOLD_WINDOW_S, WARM_HOLD_S, WARM_HOLD_GAP_S = 600.0, 120.0, 10.0  # (the gap: GAP_S, a pause)
 # Too few by FRESH_TO_S (efforts early in the row take their strokes, and the strokes just after them):
 # keep collecting until there are FRESH_MIN, up to FRESH_LATEST_S. (Oct 29: a 15-minute row with
 # three early efforts had none at 8 minutes, and a 45-minute class had 61, one over.)
@@ -872,6 +872,7 @@ class IntervalCoach:
         self.steady: deque[StrokeCurve] = deque(maxlen=STEADY_WINDOW)
         self.warm_hold: list[StrokeCurve] = []  # a light push in the warm-up, waiting (_warm_up_hold)
         self.warm_hold_done = False
+        self.warm_from: float | None = None  # the Easy before a warm-up hold was taken
         # The same, without the warm-up (its shorter strokes look like a stronger finish): what
         # efforts are judged against once there are SHAPE_MIN of them.
         self.shape: deque[StrokeCurve] = deque(maxlen=STEADY_WINDOW)
@@ -1111,7 +1112,10 @@ class IntervalCoach:
             return
         if self._hard(stroke_power(s)):
             return  # a row that starts hard (a threshold block, a test) mustn't become the Easy reference
-        if self.ready and (stroke_power(s) < base * EASY_RATIO or self.intensity(stroke_power(s)) == "Recovery"):
+        # (After a warm-up hold was taken, easing back down is measured from the warm-up's Easy as well:
+        # back at the old pace the strokes are learned again, so the reference can come back down.)
+        floor = base if self.warm_from is None else min(base, self.warm_from)
+        if self.ready and (stroke_power(s) < floor * EASY_RATIO or self.intensity(stroke_power(s)) == "Recovery"):
             return
         if self.ready and self.ftp and stroke_power(s) >= base + self.settings.start_min_w:
             # With an FTP: clearly over Easy rowing but short of Moderate (an effort's start) is a light
@@ -1128,7 +1132,7 @@ class IntervalCoach:
         the warm-up doesn't stay the reference for the whole row. Only once, and only well short of
         Moderate (the new Easy plus twice the start margin at most the Moderate line), so the efforts
         after it still start where they did. Anything else stays as before: a light push, not learned."""
-        if self.warm_hold_done or self.intervals or self.effort is not None \
+        if self.warm_hold_done or self.intervals \
                 or s.time - self.first_time > WARM_HOLD_WINDOW_S:
             self.warm_hold = []
             return
@@ -1141,6 +1145,7 @@ class IntervalCoach:
         if new_easy + 2 * self.settings.start_min_w > self.ftp * FTP_BOUNDS_PCT[1] / 100:
             return  # too near Moderate: not taken (it stays a light push, as before)
         held, self.warm_hold, self.warm_hold_done = self.warm_hold, [], True
+        self.warm_from = self.steady_power()
         log.info("Warm-up over: Easy from %.0f W to about %.0f W (held %d s)", self.steady_power(), new_easy,
                  held[-1].time - held[0].time)
         for p in held:
